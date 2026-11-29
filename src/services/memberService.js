@@ -558,8 +558,22 @@ export async function cleanupDuplicateMembersCloud() {
  * Delete a member record from cloud
  */
 export async function deleteMemberCloud(id) {
-  const docRef = doc(getMemberDb(), ...MEMBERS_COL_PATH, id);
+  const db = getMemberDb();
+  const docRef = doc(db, ...MEMBERS_COL_PATH, id);
   await deleteDoc(docRef);
+
+  // Bersihkan dokumen log keaktifan SC yang terkait agar tidak menjadi data yatim (orphan)
+  try {
+    const logsColRef = collection(db, ...MEMBER_ACTIVITY_LOGS_COL_PATH);
+    const logsQuery = query(logsColRef, where("memberId", "==", id));
+    const logsSnap = await getDocs(logsQuery);
+    if (!logsSnap.empty) {
+      await Promise.allSettled(logsSnap.docs.map((logDoc) => deleteDoc(logDoc.ref)));
+    }
+  } catch (err) {
+    console.warn("Gagal membersihkan log aktivitas SC anggota yang dihapus:", err);
+  }
+
   return true;
 }
 

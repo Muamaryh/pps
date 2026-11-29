@@ -449,7 +449,7 @@ export default function StructurePage({
                 <button
                   type="button"
                   onClick={() => toggleTeam(member.name)}
-                  className={`group/btn w-full h-full px-2 sm:px-3 rounded-lg border font-mono font-black text-[9px] sm:text-[10.5px] flex items-center justify-between cursor-pointer transition-all duration-200 select-none active:scale-98 uppercase tracking-wider focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] dark:focus-visible:ring-[#FACC15] ${
+                  className={`group/btn w-full h-full px-2 sm:px-3 rounded-lg border font-mono font-black text-[9px] sm:text-[10.5px] flex items-center justify-between cursor-pointer transition-all duration-200 select-none active:scale-[0.98] uppercase tracking-wider focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] dark:focus-visible:ring-[#FACC15] ${
                     isExpanded
                       ? isKetua
                         ? "bg-[#DC2626] text-white border-[#991B1B] dark:border-red-400/35"

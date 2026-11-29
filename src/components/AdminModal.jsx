@@ -128,6 +128,7 @@ import {
   exportKasLedgerToExcel,
   updateKasTransactionCloud,
   deleteKasTransactionCloud,
+  isExpenseShownInPublicTransparency,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
 } from "../services/kasService";
@@ -579,12 +580,14 @@ export default function AdminModal({
     isOpen: false,
     tx: null,
     title: "",
+    memberName: "",
     amount: "",
     wallet: "Oita",
     category: "",
     responsible: "",
     customDate: "",
     notes: "",
+    isPublicTransparency: false,
     isSubmitting: false,
   });
 
@@ -1142,6 +1145,7 @@ export default function AdminModal({
       responsible: tx.responsible || tx.recordedBy || initialWallet,
       customDate: formattedDate,
       notes: tx.notes || "",
+      isPublicTransparency: typeUpper === "EXPENSE" ? isExpenseShownInPublicTransparency(tx) : false,
       isSubmitting: false,
     });
   }
@@ -1199,6 +1203,7 @@ export default function AdminModal({
         customDate: editKasTxModal.customDate,
         timestamp: targetTx.timestamp,
         notes: editKasTxModal.notes,
+        isPublicTransparency: typeUpper === "EXPENSE" ? Boolean(editKasTxModal.isPublicTransparency) : undefined,
         editedBy: activeAdminName,
       });
 
@@ -1224,6 +1229,7 @@ export default function AdminModal({
         responsible: "",
         customDate: "",
         notes: "",
+        isPublicTransparency: false,
         isSubmitting: false,
       });
     } catch (err) {
@@ -6445,7 +6451,7 @@ export default function AdminModal({
                                     type="button"
                                     disabled={isProcessingRegAction}
                                     onClick={() => handleApproveMemberRegistration(applicant)}
-                                    className="py-2.5 px-4 rounded-xl bg-[#FACC15] hover:bg-yellow-400 text-slate-950 border border-amber-400/80 font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-sm hover:shadow transition-all cursor-pointer disabled:opacity-50 active:scale-98"
+                                    className="py-2.5 px-4 rounded-xl bg-[#FACC15] hover:bg-yellow-400 text-slate-950 border border-amber-400/80 font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-sm hover:shadow transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
                                   >
                                     <Check size={14} className="stroke-[2.5]" />
                                     <span>Setujui (Jadikan Anggota Resmi)</span>
@@ -6455,7 +6461,7 @@ export default function AdminModal({
                                     type="button"
                                     disabled={isProcessingRegAction}
                                     onClick={() => handleOpenRejectModal(applicant)}
-                                    className="py-2.5 px-4 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-slate-900 dark:text-amber-200 border border-amber-400/60 font-heading font-black text-xs uppercase flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 active:scale-98"
+                                    className="py-2.5 px-4 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-slate-900 dark:text-amber-200 border border-amber-400/60 font-heading font-black text-xs uppercase flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
                                   >
                                     <X size={14} className="stroke-[2.5]" />
                                     <span>Tolak Pendaftaran</span>
@@ -9372,7 +9378,7 @@ export default function AdminModal({
               <button
                 type="button"
                 onClick={() => setPreviewImageDetail(null)}
-                className="py-2 px-4 rounded-xl bg-[#FACC15] hover:bg-yellow-400 text-slate-950 border border-amber-400 font-heading font-black text-xs uppercase shadow-sm cursor-pointer transition-all active:scale-98"
+                className="py-2 px-4 rounded-xl bg-[#FACC15] hover:bg-yellow-400 text-slate-950 border border-amber-400 font-heading font-black text-xs uppercase shadow-sm cursor-pointer transition-all active:scale-[0.98]"
               >
                 Tutup Pratinjau
               </button>
@@ -9463,7 +9469,7 @@ export default function AdminModal({
                 type="button"
                 disabled={isProcessingRegAction}
                 onClick={handleConfirmRejectMember}
-                className="py-2 px-4 rounded-xl bg-red-500 hover:bg-red-600 text-white border border-red-600 font-heading font-black text-xs uppercase shadow-sm cursor-pointer disabled:opacity-50 transition-all active:scale-98"
+                className="py-2 px-4 rounded-xl bg-red-500 hover:bg-red-600 text-white border border-red-600 font-heading font-black text-xs uppercase shadow-sm cursor-pointer disabled:opacity-50 transition-all active:scale-[0.98]"
               >
                 Konfirmasi Tolak
               </button>
@@ -10348,6 +10354,36 @@ export default function AdminModal({
                   />
                 </div>
 
+                {txType === "EXPENSE" && (
+                  <label
+                    className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all select-none ${
+                      editKasTxModal.isPublicTransparency
+                        ? "bg-emerald-50 dark:bg-emerald-950/35 border-emerald-500/60 dark:border-emerald-400/40"
+                        : "bg-slate-50 dark:bg-[#20232E] border-black/15 dark:border-white/10"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editKasTxModal.isPublicTransparency)}
+                      onChange={(e) =>
+                        setEditKasTxModal((prev) => ({
+                          ...prev,
+                          isPublicTransparency: e.target.checked,
+                        }))
+                      }
+                      className="mt-0.5 w-4 h-4 rounded accent-emerald-600 cursor-pointer shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <span className="font-heading font-black text-[11px] uppercase text-slate-900 dark:text-slate-100 block">
+                        Tampilkan di Transparansi Publik (/donasi)
+                      </span>
+                      <span className="text-[10px] text-slate-600 dark:text-slate-400 block mt-0.5 leading-relaxed">
+                        Pengeluaran tampil di tab Transparansi Penyaluran (/donasi) selama dicentang. Hilangkan centang jika ingin menyembunyikannya dari publik.
+                      </span>
+                    </div>
+                  </label>
+                )}
+
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/10 dark:border-white/10">
                   <button
                     type="button"
@@ -10436,7 +10472,7 @@ export default function AdminModal({
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-fadeIn">
           <div className="relative w-full max-w-xl bg-white dark:bg-[#151821] border border-black/20 dark:border-white/15 rounded-xl shadow-xl overflow-hidden my-auto text-slate-900 dark:text-slate-100">
             {/* Header */}
-            <div className="bg-[#FACC15] text-[#111827] px-4 py-3 border-b-3 border-black flex items-center justify-between">
+            <div className="bg-[#FACC15] text-[#111827] px-4 py-3 border-b border-black/15 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <HeartHandshake size={20} className="text-[#DC2626]" />
                 <h3 className="font-heading font-black text-sm uppercase tracking-wide">
@@ -10699,7 +10735,7 @@ export default function AdminModal({
           />
 
           {/* Drawer Sheet Content */}
-          <div className="bg-[#FFFDF9] dark:bg-[#1A1D26] border-t-3 border-black dark:border-[#475569] rounded-t-2xl shadow-[0_-8px_30px_rgba(0,0,0,0.35)] max-h-[85vh] flex flex-col overflow-hidden animate-slide-up">
+          <div className="bg-[#FFFDF9] dark:bg-[#1A1D26] border-t border-black/15 dark:border-white/15 rounded-t-2xl shadow-[0_-8px_30px_rgba(0,0,0,0.35)] max-h-[85vh] flex flex-col overflow-hidden animate-slide-up">
             {/* Header */}
             <div className="p-3.5 border-b-2 border-black/10 dark:border-white/10 flex items-center justify-between bg-black/5 dark:bg-white/5">
               <div className="flex items-center gap-2.5">

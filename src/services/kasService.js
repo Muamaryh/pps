@@ -92,6 +92,44 @@ export const KAS_WALLETS = [
   { id: "Darren", name: "Kas Darren", label: "Kas di Darren (Bendahara)", short: "Darren" },
 ];
 
+// Transparansi penyaluran donasi mulai berlaku sejak periode November 2026
+export const PUBLIC_TRANSPARENCY_MIN_MONTH_KEY = "2026-11";
+
+/**
+ * Menentukan apakah sebuah transaksi EXPENSE tampil di tab Transparansi Penyaluran (/donasi).
+ * - Transaksi sebelum November 2026 (misal Oktober 2026) dikecualikan karena fitur baru dimulai November 2026.
+ * - Jika Bendahara sudah mengatur isPublicTransparency secara eksplisit (true/false), ikuti nilai itu.
+ * - Untuk data lama tanpa flag eksplisit: tampil otomatis KECUALI catatan koreksi / kesalahan input
+ *   dan pemindahan dana internal antar bendahara.
+ */
+export function isExpenseShownInPublicTransparency(tx) {
+  if (!tx || String(tx.type || "").toUpperCase() !== "EXPENSE") return false;
+
+  const ts =
+    tx.timestamp ||
+    (tx.date ? parseDateInputToTimestamp(tx.date) : null) ||
+    (tx.createdAt ? (typeof tx.createdAt === "number" ? tx.createdAt : Date.parse(tx.createdAt)) : null);
+  if (ts) {
+    const d = new Date(ts);
+    if (!isNaN(d.getTime())) {
+      const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      if (monthKey < PUBLIC_TRANSPARENCY_MIN_MONTH_KEY) {
+        return false;
+      }
+    }
+  }
+
+  if (tx.isPublicTransparency === true) return true;
+  if (tx.isPublicTransparency === false) return false;
+
+  const combined = `${tx.title || ""} ${tx.notes || ""} ${tx.category || ""}`.toLowerCase();
+  const isInternalCorrectionOrTransfer =
+    /(kesalahan\s*input|salah\s*input|koreksi\s*(kas|input|saldo)?|pembatalan\s*input|pemindahan\s*dana|pindah\s*(kas|dana)|transfer\s*(kas|antar\s*bendahara))/i.test(
+      combined
+    );
+  return !isInternalCorrectionOrTransfer;
+}
+
 // Data saldo awal historis sebelum mekanisme kas web dibuat:
 // Total Kas: $700.000 (Darren: $206.000 + Oita: $494.000)
 // Pengeluaran Peresmian: $75.000 (15 orang x $5.000)
@@ -408,6 +446,7 @@ export async function recordKasExpenseCloud({
   responsible = "Pengurus LSM",
   notes = "",
   customDate = null,
+  isPublicTransparency = true,
   recordedBy = "Admin",
 }) {
   const numericAmount = Number(amount) || 0;
@@ -427,6 +466,7 @@ export async function recordKasExpenseCloud({
     wallet: normalizedWallet,
     responsible: responsible || (normalizedWallet === "Darren" ? "Darren" : "Oita"),
     notes: notes || "",
+    isPublicTransparency: isPublicTransparency !== false,
     recordedBy: recordedBy || "Admin",
     date: formatKasDate(txTimestamp),
     timestamp: txTimestamp,
@@ -519,6 +559,10 @@ export async function updateKasTransactionCloud(transactionId, updates = {}) {
     if (dariMatch && dariMatch[1]) {
       patch.memberName = dariMatch[1].trim();
     }
+  }
+
+  if (updates.isPublicTransparency !== undefined) {
+    patch.isPublicTransparency = Boolean(updates.isPublicTransparency);
   }
 
   if (!patch.title) throw new Error("Judul / keterangan transaksi wajib diisi");

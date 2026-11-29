@@ -24,6 +24,7 @@ import {
   deleteKasTransactionCloud,
 } from "../services/kasService";
 import KasCopyModal from "./KasCopyModal";
+import BrutalistConfirmModal from "./BrutalistConfirmModal";
 
 export default function KasLedgerModal({
   isOpen,
@@ -39,6 +40,7 @@ export default function KasLedgerModal({
   const [searchQuery, setSearchQuery] = useState("");
   const [deletingId, setDeletingId] = useState(null);
   const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
+  const [confirmDeleteTx, setConfirmDeleteTx] = useState(null);
 
   // Tutup dengan tombol Escape
   useEffect(() => {
@@ -82,11 +84,12 @@ export default function KasLedgerModal({
     return true;
   });
 
-  async function handleDelete(tx) {
-    if (!window.confirm(`Hapus catatan transaksi "${tx.title}" (${formatCurrency(tx.amount)})?`)) {
-      return;
-    }
+  function handleDelete(tx) {
+    setConfirmDeleteTx(tx);
+  }
 
+  async function executeDeleteTx(tx) {
+    if (!tx) return;
     setDeletingId(tx.id);
     try {
       await deleteKasTransactionCloud(tx.id);
@@ -436,6 +439,22 @@ export default function KasLedgerModal({
         transactions={filtered}
         summary={summary}
         onShowToast={onShowToast}
+      />
+
+      {/* Modal Konfirmasi Hapus Transaksi Kas */}
+      <BrutalistConfirmModal
+        isOpen={Boolean(confirmDeleteTx)}
+        title="Hapus Transaksi Kas"
+        message={
+          confirmDeleteTx
+            ? `Hapus catatan transaksi "${confirmDeleteTx.title}" (${formatCurrency(confirmDeleteTx.amount)}) dari buku kas?`
+            : ""
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        variant="danger"
+        onConfirm={() => executeDeleteTx(confirmDeleteTx)}
+        onClose={() => setConfirmDeleteTx(null)}
       />
     </div>
   );

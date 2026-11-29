@@ -61,6 +61,7 @@ import { saveExternalJasraCloud } from "../services/memberService";
 import BrutalistDatePicker from "./BrutalistDatePicker";
 import BrutalistTimePicker from "./BrutalistTimePicker";
 import BrutalistSelect from "./BrutalistSelect";
+import BrutalistConfirmModal from "./BrutalistConfirmModal";
 import JasraBatchValidityBadge from "./JasraBatchValidityBadge";
 
 export default function JasraPanel({
@@ -108,6 +109,14 @@ export default function JasraPanel({
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [ktpLightbox, setKtpLightbox] = useState(null); // { url, title, subtitle }
   const [isPurgingOldKtp, setIsPurgingOldKtp] = useState(false);
+  const [confirmModalState, setConfirmModalState] = useState({
+    isOpen: false,
+    title: "",
+    message: "",
+    confirmText: "Ya, Lanjutkan",
+    variant: "danger",
+    onConfirm: null,
+  });
 
   // Daftar penerima terisolasi pada gelombang yang sedang dilihat (tidak tercampur batch lama)
   const allDistributions = useMemo(() => {
@@ -685,17 +694,23 @@ export default function JasraPanel({
     }
   }
 
-  async function handleDeleteDistribution(dist) {
-    const confirmed = window.confirm(`Batalkan penyaluran voucher untuk "${dist.recipientName}" dan kembalikan kuota (${dist.treatmentCount} Treatment • ${dist.pingsanCount} Pingsan) ke stok batch?`);
-    if (!confirmed) return;
-
-    try {
-      await deleteJasraDistributionCloud(dist, true);
-      if (onShowToast) onShowToast(`Data penyaluran "${dist.recipientName}" dihapus dan stok dikembalikan.`, "info");
-    } catch (err) {
-      console.error("Gagal hapus distribusi Jasra:", err);
-      if (onShowToast) onShowToast("Gagal menghapus data penyaluran: " + err.message, "error");
-    }
+  function handleDeleteDistribution(dist) {
+    setConfirmModalState({
+      isOpen: true,
+      title: "Batalkan Penyaluran Voucher",
+      message: `Batalkan penyaluran voucher untuk "${dist.recipientName}" dan kembalikan kuota (${dist.treatmentCount} Treatment • ${dist.pingsanCount} Pingsan) ke stok batch?`,
+      confirmText: "Ya, Batalkan",
+      variant: "danger",
+      onConfirm: async () => {
+        try {
+          await deleteJasraDistributionCloud(dist, true);
+          if (onShowToast) onShowToast(`Data penyaluran "${dist.recipientName}" dihapus dan stok dikembalikan.`, "info");
+        } catch (err) {
+          console.error("Gagal hapus distribusi Jasra:", err);
+          if (onShowToast) onShowToast("Gagal menghapus data penyaluran: " + err.message, "error");
+        }
+      },
+    });
   }
 
   async function handleExportExcel() {
@@ -712,35 +727,39 @@ export default function JasraPanel({
     }
   }
 
-  async function handlePurgeExpiredKtpPhotos() {
+  function handlePurgeExpiredKtpPhotos() {
     if (isPurgingOldKtp) return;
     if (expiredKtpPhotoCount === 0) {
       if (onShowToast) onShowToast("Tidak ada foto KTP pada batch lama/kedaluwarsa yang perlu dibersihkan.", "info");
       return;
     }
-    const confirmed = window.confirm(
-      `Bersihkan ${expiredKtpPhotoCount} foto KTP dari gelombang batch Jasra lama/kedaluwarsa untuk menghemat ruang database?\n\nCatatan nama, Citizen ID, jumlah voucher, dan laporan Excel tetap aman dan utuh 100%.`
-    );
-    if (!confirmed) return;
-
-    setIsPurgingOldKtp(true);
-    try {
-      const res = await purgeExpiredBatchKtpPhotosCloud(validBatches);
-      const totalPurged = (res.purgedDistCount || 0) + (res.purgedExtCount || 0);
-      if (onShowToast) {
-        onShowToast(
-          totalPurged > 0
-            ? `Berhasil membersihkan ${totalPurged} foto KTP lama dari ${res.expiredBatchCount} batch kedaluwarsa. Data riwayat tetap utuh!`
-            : "Tidak ada foto KTP lama yang ditemukan di cloud.",
-          "success"
-        );
-      }
-    } catch (err) {
-      console.error("Gagal membersihkan foto KTP batch lama:", err);
-      if (onShowToast) onShowToast("Gagal membersihkan foto KTP lama: " + err.message, "error");
-    } finally {
-      setIsPurgingOldKtp(false);
-    }
+    setConfirmModalState({
+      isOpen: true,
+      title: "Bersihkan Foto KTP Lama",
+      message: `Bersihkan ${expiredKtpPhotoCount} foto KTP dari gelombang batch Jasra lama/kedaluwarsa untuk menghemat ruang database? Catatan nama, Citizen ID, jumlah voucher, dan laporan Excel tetap aman dan utuh 100%.`,
+      confirmText: "Ya, Bersihkan",
+      variant: "warning",
+      onConfirm: async () => {
+        setIsPurgingOldKtp(true);
+        try {
+          const res = await purgeExpiredBatchKtpPhotosCloud(validBatches);
+          const totalPurged = (res.purgedDistCount || 0) + (res.purgedExtCount || 0);
+          if (onShowToast) {
+            onShowToast(
+              totalPurged > 0
+                ? `Berhasil membersihkan ${totalPurged} foto KTP lama dari ${res.expiredBatchCount} batch kedaluwarsa. Data riwayat tetap utuh!`
+                : "Tidak ada foto KTP lama yang ditemukan di cloud.",
+              "success"
+            );
+          }
+        } catch (err) {
+          console.error("Gagal membersihkan foto KTP batch lama:", err);
+          if (onShowToast) onShowToast("Gagal membersihkan foto KTP lama: " + err.message, "error");
+        } finally {
+          setIsPurgingOldKtp(false);
+        }
+      },
+    });
   }
 
   return (
@@ -807,7 +826,7 @@ export default function JasraPanel({
             type="button"
             onClick={handleOpenDistributeModal}
             disabled={!activeBatch || activeBatchRemaining.isExpired}
-            className="py-2 px-3.5 rounded-xl bg-[#FACC15] hover:bg-yellow-400 text-slate-950 text-xs font-heading font-black border border-amber-400/80 shadow-sm flex items-center gap-1.5 disabled:opacity-50 transition-all cursor-pointer active:scale-98"
+            className="py-2 px-3.5 rounded-xl bg-[#FACC15] hover:bg-yellow-400 text-slate-950 text-xs font-heading font-black border border-amber-400/80 shadow-sm flex items-center gap-1.5 disabled:opacity-50 transition-all cursor-pointer active:scale-[0.98]"
             title="Catat penyerahan voucher ke anggota atau warga luar pada batch aktif"
           >
             <Gift size={15} className="text-[#DC2626] shrink-0" />
@@ -2094,6 +2113,23 @@ export default function JasraPanel({
           </div>
         </div>
       )}
+
+      <BrutalistConfirmModal
+        isOpen={confirmModalState.isOpen}
+        title={confirmModalState.title}
+        message={confirmModalState.message}
+        confirmText={confirmModalState.confirmText}
+        cancelText="Batal"
+        variant={confirmModalState.variant}
+        onConfirm={() => {
+          if (typeof confirmModalState.onConfirm === "function") {
+            confirmModalState.onConfirm();
+          }
+        }}
+        onClose={() =>
+          setConfirmModalState((prev) => ({ ...prev, isOpen: false, onConfirm: null }))
+        }
+      />
     </div>
   );
 }

@@ -3,7 +3,7 @@
 // ==========================================================================
 
 import React, { useState } from "react";
-import { X, TrendingDown, AlertCircle } from "lucide-react";
+import { X, TrendingDown, AlertCircle, Globe, Lock } from "lucide-react";
 import {
   EXPENSE_CATEGORIES,
   recordKasExpenseCloud,
@@ -30,6 +30,7 @@ export default function KasExpenseModal({
   const [responsible, setResponsible] = useState("Oita");
   const [customDate, setCustomDate] = useState(() => getTodayIndonesianDateString());
   const [notes, setNotes] = useState("");
+  const [isPublicTransparency, setIsPublicTransparency] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const numericAmount = Math.max(0, Number(amount) || 0);
@@ -58,6 +59,7 @@ export default function KasExpenseModal({
         responsible: responsible.trim() || `Kas ${wallet}`,
         customDate,
         notes: notes.trim(),
+        isPublicTransparency,
         recordedBy: adminName || "Admin",
       });
 
@@ -274,6 +276,37 @@ export default function KasExpenseModal({
               className="input-field text-xs w-full resize-none"
             />
           </div>
+
+          {/* Saklar Transparansi Publik (/donasi) */}
+          <label
+            className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all select-none ${
+              isPublicTransparency
+                ? "bg-emerald-50 dark:bg-emerald-950/35 border-emerald-500/60 dark:border-emerald-400/40"
+                : "bg-[#F6F4ED] dark:bg-[#121622] border-black/10 dark:border-white/10 hover:border-black/20 dark:hover:border-white/20"
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={isPublicTransparency}
+              onChange={(e) => setIsPublicTransparency(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded accent-emerald-600 cursor-pointer shrink-0"
+            />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {isPublicTransparency ? (
+                  <Globe size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : (
+                  <Lock size={13} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                )}
+                <span className="font-heading font-black text-xs uppercase text-slate-900 dark:text-slate-100">
+                  Tampilkan di Transparansi Publik (/donasi)
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                Aktif otomatis agar pengeluaran tampil di tab Transparansi Penyaluran (/donasi). Hilangkan centang jika pengeluaran ini khusus internal dan ingin disembunyikan dari publik.
+              </p>
+            </div>
+          </label>
 
           {/* Rincian Sisa Saldo Setelah Pengeluaran */}
           {numericAmount > 0 && (

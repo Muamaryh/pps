@@ -8,6 +8,11 @@ import {
   Phone,
   Copy,
   Check,
+  ShieldCheck,
+  TrendingUp,
+  TrendingDown,
+  Wallet,
+  Lock,
 } from "lucide-react";
 import {
   subscribeKasLedger,
@@ -15,6 +20,7 @@ import {
   formatKasDate,
   parseDateInputToTimestamp,
   formatCurrency,
+  isExpenseShownInPublicTransparency,
 } from "../services/kasService.js";
 import PizzaMascot from "./PizzaMascot";
 
@@ -143,6 +149,36 @@ function parseDonorFromKasTx(tx) {
   };
 }
 
+function parsePublicExpenseFromKasTx(tx) {
+  const { timestamp, monthKey, monthLabel } = extractDonorMonthInfo(tx);
+  const dateStr =
+    (tx.timestamp ? formatKasDate(tx.timestamp) : null) ||
+    tx.date ||
+    formatKasDate(timestamp);
+
+  return {
+    id: tx.id,
+    title: String(tx.title || "Penyaluran Kegiatan Sosial").trim(),
+    category: tx.category || "Bansos & Bantuan Warga",
+    amount: Number(tx.amount) || 0,
+    date: dateStr,
+    timestamp,
+    monthKey,
+    monthLabel,
+    notes: String(tx.notes || "").trim(),
+    responsible: String(tx.responsible || "").trim(),
+  };
+}
+
+function getInitialDonasiTabFromUrl() {
+  if (typeof window === "undefined") return "donors";
+  const tabParam = new URLSearchParams(window.location.search).get("tab")?.toLowerCase();
+  if (tabParam === "transparansi" || tabParam === "penyaluran") {
+    return "transparency";
+  }
+  return "donors";
+}
+
 export default function DonorsSection({
   isOpen: externalIsOpen,
   onOpen: externalOnOpen,
@@ -178,6 +214,8 @@ export default function DonorsSection({
     [externalOnOpen, externalOnClose]
   );
   const [donors, setDonors] = useState(FALLBACK_DONORS);
+  const [publicExpenses, setPublicExpenses] = useState([]);
+  const [activeModalTab, setActiveModalTab] = useState(getInitialDonasiTabFromUrl);
   const [copiedPhone, setCopiedPhone] = useState(false);
 
   function handleCopyDonationPhone() {
@@ -197,8 +235,14 @@ export default function DonorsSection({
 
   // Dukungan trigger pembukaan modal dari tombol donasi eksternal (FloatingActions, dll)
   useEffect(() => {
-    function handleOpenEvent() {
+    function handleOpenEvent(e) {
+      const requestedTab = e?.detail?.tab;
       setSelectedMonthKey(currentMonthInfo.monthKey);
+      if (requestedTab === "transparency" || requestedTab === "transparansi" || requestedTab === "penyaluran") {
+        setActiveModalTab("transparency");
+      } else {
+        setActiveModalTab(getInitialDonasiTabFromUrl());
+      }
       setInternalOpen(true);
     }
     window.addEventListener("pps:open-donasi", handleOpenEvent);
@@ -206,7 +250,7 @@ export default function DonorsSection({
   }, [currentMonthInfo.monthKey]);
 
   useEffect(() => {
-    // Muat & langganan langsung dari buku kas keuangan (Kategori: Donasi Sukarela & Warga)
+    // Muat & langganan langsung dari buku kas keuangan (Donasi Masuk & Pengeluaran Sosial Publik)
     function processKasList(list) {
       if (!Array.isArray(list)) return;
       const donorTxs = list.filter((tx) => {
@@ -220,6 +264,13 @@ export default function DonorsSection({
       if (donorTxs.length > 0) {
         setDonors(donorTxs.map(parseDonorFromKasTx));
       }
+
+      const publishedExpenses = list
+        .filter((tx) => isExpenseShownInPublicTransparency(tx))
+        .map(parsePublicExpenseFromKasTx)
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+      setPublicExpenses(publishedExpenses);
     }
 
     loadKasLedgerCloud().then(processKasList);
@@ -248,7 +299,7 @@ export default function DonorsSection({
     return currentMonthDonors.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
   }, [currentMonthDonors]);
 
-  // Daftar bulan yang tersedia di arsip donasi
+  // Daftar bulan yang tersedia di arsip donasi & penyaluran publik
   const availableMonths = useMemo(() => {
     const map = new Map();
     // Pastikan bulan berjalan selalu tersedia
@@ -260,13 +311,19 @@ export default function DonorsSection({
       }
     });
 
+    publicExpenses.forEach((ex) => {
+      if (ex.monthKey && ex.monthLabel) {
+        map.set(ex.monthKey, ex.monthLabel);
+      }
+    });
+
     const sortedKeys = Array.from(map.keys()).sort((a, b) => b.localeCompare(a));
     return sortedKeys.map((key) => ({
       key,
       label: map.get(key),
       isCurrent: key === currentMonthInfo.monthKey,
     }));
-  }, [donors, currentMonthInfo]);
+  }, [donors, publicExpenses, currentMonthInfo]);
 
   // Donatur yang ditampilkan di tabel modal sesuai pilihan bulan
   const filteredModalDonors = useMemo(() => {
@@ -276,9 +333,29 @@ export default function DonorsSection({
     return donors.filter((d) => d.monthKey === selectedMonthKey);
   }, [donors, selectedMonthKey]);
 
+  // Penyaluran sosial publik sesuai pilihan bulan
+  const filteredPublicExpenses = useMemo(() => {
+    if (selectedMonthKey === "ALL") {
+      return publicExpenses;
+    }
+    return publicExpenses.filter((ex) => ex.monthKey === selectedMonthKey);
+  }, [publicExpenses, selectedMonthKey]);
+
   const totalPeriodAmount = useMemo(() => {
     return filteredModalDonors.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
   }, [filteredModalDonors]);
+
+  const totalPeriodExpense = useMemo(() => {
+    return filteredPublicExpenses.reduce((sum, ex) => sum + (Number(ex.amount) || 0), 0);
+  }, [filteredPublicExpenses]);
+
+  const netPeriodDonationBalance = totalPeriodAmount - totalPeriodExpense;
+  const absorptionPercent =
+    totalPeriodAmount > 0
+      ? Math.round((totalPeriodExpense / totalPeriodAmount) * 100)
+      : totalPeriodExpense > 0
+      ? 100
+      : 0;
 
   const selectedMonthLabel = useMemo(() => {
     if (selectedMonthKey === "ALL") return "Semua Riwayat Donasi";
@@ -473,14 +550,20 @@ export default function DonorsSection({
               <div className="bg-[#FACC15] text-[#111827] border-b border-black/15 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-white text-[#DC2626] flex items-center justify-center font-black border border-black/15 shadow-xs shrink-0">
-                    <Heart size={20} className="fill-current text-[#DC2626]" />
+                    {activeModalTab === "transparency" ? (
+                      <ShieldCheck size={20} className="text-emerald-600" />
+                    ) : (
+                      <Heart size={20} className="fill-current text-[#DC2626]" />
+                    )}
                   </div>
                   <div className="min-w-0">
                     <span className="text-[10px] font-black uppercase tracking-widest text-black/70 block">
                       TRANSPARANSI DONASI WARGA
                     </span>
-                    <h3 className="font-heading font-black text-base sm:text-lg leading-tight uppercase truncate">
-                      Daftar Orang Baik & Arsip Donasi
+                    <h3 className="font-heading font-black text-sm sm:text-lg leading-tight uppercase">
+                      {activeModalTab === "transparency"
+                        ? "Transparansi Penyaluran Donasi"
+                        : "Daftar Orang Baik & Arsip Donasi"}
                     </h3>
                   </div>
                 </div>
@@ -496,228 +579,462 @@ export default function DonorsSection({
                 </button>
               </div>
 
-              {/* Modal Scrollable Body */}
-              <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
-                {/* Banner Kotak Informasi Donasi In-Game (Transfer IC) */}
-                <div className="p-4 sm:p-5 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-400/5 to-transparent dark:from-amber-400/10 dark:via-amber-400/5 border border-amber-500/35 dark:border-amber-400/25 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3.5 min-w-0">
-                    <div className="w-11 h-11 rounded-xl bg-[#FACC15] text-[#111827] flex items-center justify-center font-black border border-yellow-500/70 shadow-xs shrink-0 mt-0.5">
-                      <Phone size={20} className="text-[#DC2626]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap mb-1">
-                        <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-[#FACC15] text-slate-950 uppercase tracking-wider shadow-xs">
-                          IME Roleplay
-                        </span>
-                      </div>
-                      <h4 className="font-heading font-black text-sm sm:text-base text-slate-900 dark:text-slate-100 uppercase tracking-tight">
-                        Salurkan Donasi & Dukungan Warga
-                      </h4>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 font-sans mt-1 leading-relaxed max-w-xl">
-                        Bagi warga Sandy Shores maupun masyarakat luas yang ingin berpartisipasi mendukung kegiatan sosial, sarana prasarana, dan operasional paguyuban, Anda dapat menyalurkan donasi secara langsung melalui cash atau transfer.
-                      </p>
-                    </div>
-                  </div>
+              {/* Tab Switcher: Daftar Orang Baik vs Transparansi Penyaluran */}
+              <div
+                role="tablist"
+                aria-label="Tab Donasi dan Transparansi Penyaluran"
+                className="px-4 sm:px-6 py-2.5 bg-[#FAF7EE] dark:bg-[#0D1018] border-b border-black/10 dark:border-white/10 grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeModalTab === "donors"}
+                  onClick={() => setActiveModalTab("donors")}
+                  className={`px-2.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-heading uppercase tracking-wide flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 whitespace-nowrap cursor-pointer transition-all border ${
+                    activeModalTab === "donors"
+                      ? "bg-[#FACC15] text-slate-950 font-black border-yellow-500/80 shadow-xs"
+                      : "bg-white dark:bg-[#191D28] text-slate-700 dark:text-slate-200 font-bold border-black/15 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-[#232838]"
+                  }`}
+                >
+                  <Heart
+                    size={13}
+                    className={
+                      activeModalTab === "donors"
+                        ? "text-[#DC2626] fill-current shrink-0"
+                        : "text-slate-500 dark:text-slate-300 shrink-0"
+                    }
+                  />
+                  <span className="sm:hidden">Orang Baik</span>
+                  <span className="hidden sm:inline">Daftar Orang Baik</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0 ${
+                      activeModalTab === "donors"
+                        ? "bg-black/10 text-slate-950"
+                        : "bg-slate-200/80 dark:bg-white/15 text-slate-800 dark:text-slate-100"
+                    }`}
+                  >
+                    {filteredModalDonors.length}
+                  </span>
+                </button>
 
-                  {/* Rekening / Kontak Box */}
-                  <div className="w-full md:w-auto shrink-0 flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center md:items-end justify-between gap-2.5 p-3 rounded-xl bg-white dark:bg-[#161922] border border-black/15 dark:border-white/10 shadow-xs">
-                    <div className="text-left md:text-right">
-                      <span className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-wider block">
-                        NOMOR TELEPON / REKENING IC
-                      </span>
-                      <strong className="text-xl sm:text-2xl font-mono font-black text-[#DC2626] dark:text-[#FACC15] tracking-wider block mt-0.5">
-                        66204074
-                      </strong>
-                      <span className="text-[11px] text-slate-700 dark:text-slate-300 font-sans font-bold block">
-                        a.n. Kwaza Waza
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-mono block">
-                        Pengurus LSM Paguyuban Pizza Sandy Shores
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleCopyDonationPhone}
-                      className={`px-3.5 py-2 rounded-lg text-xs font-heading font-black border transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap active:translate-y-0.5 w-full sm:w-auto ${
-                        copiedPhone
-                          ? "bg-emerald-600 text-white border-emerald-500"
-                          : "bg-[#FACC15] hover:bg-yellow-400 text-slate-950 border-yellow-500/80"
-                      }`}
-                      title="Salin nomor telepon IC donasi ke clipboard"
-                    >
-                      {copiedPhone ? (
-                        <>
-                          <Check size={14} className="text-white" />
-                          <span>Nomor Berhasil Disalin!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy size={14} className="text-[#DC2626]" />
-                          <span>Salin No HP (66204074)</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Filter Tabs Periode Bulan */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-heading font-black uppercase text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Calendar size={13} className="text-[#DC2626]" />
-                  <span>Pilih Periode Donasi:</span>
-                </span>
-                <span className="text-[10px] font-mono text-slate-500">
-                  {availableMonths.length} Periode Tersedia
-                </span>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeModalTab === "transparency"}
+                  onClick={() => setActiveModalTab("transparency")}
+                  className={`px-2.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-heading uppercase tracking-wide flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 whitespace-nowrap cursor-pointer transition-all border ${
+                    activeModalTab === "transparency"
+                      ? "bg-[#FACC15] text-slate-950 font-black border-yellow-500/80 shadow-xs"
+                      : "bg-white dark:bg-[#191D28] text-slate-700 dark:text-slate-200 font-bold border-black/15 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-[#232838]"
+                  }`}
+                >
+                  <ShieldCheck
+                    size={13}
+                    className={
+                      activeModalTab === "transparency"
+                        ? "text-emerald-700 shrink-0"
+                        : "text-emerald-600 dark:text-emerald-400 shrink-0"
+                    }
+                  />
+                  <span className="sm:hidden">Transparansi</span>
+                  <span className="hidden sm:inline">Transparansi Penyaluran</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0 ${
+                      activeModalTab === "transparency"
+                        ? "bg-black/10 text-slate-950"
+                        : "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                    }`}
+                  >
+                    {filteredPublicExpenses.length}
+                  </span>
+                </button>
               </div>
 
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                {availableMonths.map((m) => {
-                  const isActive = selectedMonthKey === m.key;
-                  return (
+              {/* Modal Scrollable Body */}
+              <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
+                {activeModalTab === "donors" && (
+                  /* Banner Kotak Informasi Donasi In-Game (Transfer IC) */
+                  <div className="p-4 sm:p-5 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-400/5 to-transparent dark:from-amber-400/10 dark:via-amber-400/5 border border-amber-500/35 dark:border-amber-400/25 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <div className="w-11 h-11 rounded-xl bg-[#FACC15] text-[#111827] flex items-center justify-center font-black border border-yellow-500/70 shadow-xs shrink-0 mt-0.5">
+                        <Phone size={20} className="text-[#DC2626]" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                          <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-[#FACC15] text-slate-950 uppercase tracking-wider shadow-xs">
+                            IME Roleplay
+                          </span>
+                        </div>
+                        <h4 className="font-heading font-black text-sm sm:text-base text-slate-900 dark:text-slate-100 uppercase tracking-tight">
+                          Salurkan Donasi & Dukungan Warga
+                        </h4>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 font-sans mt-1 leading-relaxed max-w-xl">
+                          Bagi warga Sandy Shores maupun masyarakat luas yang ingin berpartisipasi mendukung kegiatan sosial, sarana prasarana, dan operasional paguyuban, Anda dapat menyalurkan donasi secara langsung melalui cash atau transfer.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Rekening / Kontak Box */}
+                    <div className="w-full md:w-auto shrink-0 flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center md:items-end justify-between gap-2.5 p-3 rounded-xl bg-white dark:bg-[#161922] border border-black/15 dark:border-white/10 shadow-xs">
+                      <div className="text-left md:text-right">
+                        <span className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-wider block">
+                          NOMOR TELEPON / REKENING IC
+                        </span>
+                        <strong className="text-xl sm:text-2xl font-mono font-black text-[#DC2626] dark:text-[#FACC15] tracking-wider block mt-0.5">
+                          66204074
+                        </strong>
+                        <span className="text-[11px] text-slate-700 dark:text-slate-300 font-sans font-bold block">
+                          a.n. Kwaza Waza
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-mono block">
+                          Pengurus LSM Paguyuban Pizza Sandy Shores
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyDonationPhone}
+                        className={`px-3.5 py-2 rounded-lg text-xs font-heading font-black border transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap active:translate-y-0.5 w-full sm:w-auto ${
+                          copiedPhone
+                            ? "bg-emerald-600 text-white border-emerald-500"
+                            : "bg-[#FACC15] hover:bg-yellow-400 text-slate-950 border-yellow-500/80"
+                        }`}
+                        title="Salin nomor telepon IC donasi ke clipboard"
+                      >
+                        {copiedPhone ? (
+                          <>
+                            <Check size={14} className="text-white" />
+                            <span>Nomor Berhasil Disalin!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={14} className="text-[#DC2626]" />
+                            <span>Salin No HP (66204074)</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Filter Tabs Periode Bulan */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-heading font-black uppercase text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <Calendar size={13} className="text-[#DC2626]" />
+                      <span>
+                        {activeModalTab === "transparency"
+                          ? "Pilih Periode Laporan:"
+                          : "Pilih Periode Donasi:"}
+                      </span>
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      {availableMonths.length} Periode Tersedia
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {availableMonths.map((m) => {
+                      const isActive = selectedMonthKey === m.key;
+                      return (
+                        <button
+                          key={m.key}
+                          type="button"
+                          onClick={() => setSelectedMonthKey(m.key)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-heading uppercase whitespace-nowrap transition-all cursor-pointer border flex items-center gap-1.5 ${
+                            isActive
+                              ? "bg-[#FACC15] text-black font-black border-yellow-500/80 shadow-xs"
+                              : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 border-black/15 dark:border-white/10"
+                          }`}
+                        >
+                          {m.isCurrent && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                          )}
+                          <span>{m.label}</span>
+                          {m.isCurrent && (
+                            <span
+                              className={`text-[9px] px-1 py-0.2 rounded font-mono font-bold ${
+                                isActive
+                                  ? "bg-black/10 text-slate-900"
+                                  : "bg-black/10 dark:bg-white/15 text-slate-800 dark:text-slate-100"
+                              }`}
+                            >
+                              Bulan Ini
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
                     <button
-                      key={m.key}
                       type="button"
-                      onClick={() => setSelectedMonthKey(m.key)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-heading uppercase whitespace-nowrap transition-all cursor-pointer border flex items-center gap-1.5 ${
-                        isActive
+                      onClick={() => setSelectedMonthKey("ALL")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-heading uppercase whitespace-nowrap transition-all cursor-pointer border ${
+                        selectedMonthKey === "ALL"
                           ? "bg-[#FACC15] text-black font-black border-yellow-500/80 shadow-xs"
                           : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 border-black/15 dark:border-white/10"
                       }`}
                     >
-                      {m.isCurrent && (
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                      )}
-                      <span>{m.label}</span>
-                      {m.isCurrent && (
-                        <span className="text-[9px] px-1 py-0.2 rounded bg-black/10 text-slate-900 font-mono font-bold">
-                          Bulan Ini
-                        </span>
-                      )}
+                      Semua Riwayat
                     </button>
-                  );
-                })}
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedMonthKey("ALL")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-heading uppercase whitespace-nowrap transition-all cursor-pointer border ${
-                    selectedMonthKey === "ALL"
-                      ? "bg-[#FACC15] text-black font-black border-yellow-500/80 shadow-xs"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 border-black/15 dark:border-white/10"
-                  }`}
-                >
-                  Semua Riwayat
-                </button>
-              </div>
-            </div>
-
-            {/* Quick Stats Banner Periode Terpilih */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-3 rounded-xl border border-black/15 dark:border-white/10 bg-amber-50/70 dark:bg-[#191D28] shadow-xs">
-              <div>
-                <span className="block text-[10px] font-mono uppercase text-slate-500 font-bold">
-                  PERIODE AKTIF
-                </span>
-                <strong className="font-heading font-black text-sm text-slate-900 dark:text-white uppercase">
-                  {selectedMonthLabel}
-                </strong>
-              </div>
-              <div>
-                <span className="block text-[10px] font-mono uppercase text-slate-500 font-bold">
-                  TOTAL ORANG BAIK
-                </span>
-                <strong className="font-heading font-black text-sm text-emerald-600 dark:text-emerald-400">
-                  {filteredModalDonors.length} Donatur
-                </strong>
-              </div>
-              <div className="col-span-2 sm:col-span-1">
-                <span className="block text-[10px] font-mono uppercase text-slate-500 font-bold">
-                  TOTAL TERKUMPUL
-                </span>
-                <strong className="font-heading font-black text-sm text-[#DC2626] dark:text-[#FACC15]">
-                  {formatCurrency(totalPeriodAmount)}
-                </strong>
-              </div>
-            </div>
-
-            {/* Tabel Arsip Donasi */}
-            {filteredModalDonors.length === 0 ? (
-              <div className="py-8 sm:py-10 text-center rounded-xl border-2 border-dashed border-black/20 text-slate-500 dark:text-slate-400 font-mono text-xs flex flex-col items-center justify-center gap-2">
-                <PizzaMascot size="sm" variant="thankyou" speechBubble="Menunggu Donatur Baru..." />
-                <p className="font-bold text-slate-700 dark:text-slate-200">Belum ada donasi tercatat untuk periode {selectedMonthLabel}.</p>
-                <p className="text-[11px]">Jadilah Orang Baik pertama yang tercatat di buku kas Sandy Shores!</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto rounded-xl border border-black/15 dark:border-white/10 shadow-xs">
-                <table className="w-full text-left text-xs border-collapse bg-white dark:bg-[#161922]">
-                  <thead>
-                    <tr className="bg-[#FACC15] text-[#111827] border-b border-black/20 font-heading font-black uppercase text-[10px] sm:text-[11px] tracking-wider">
-                      <th className="py-2.5 px-3 whitespace-nowrap">Tanggal</th>
-                      <th className="py-2.5 px-3">Nama Donatur</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">Nominal</th>
-                      <th className="py-2.5 px-3">Bentuk Dukungan / Catatan</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">Kategori</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black/15 font-sans">
-                    {filteredModalDonors.map((donor) => (
-                      <tr
-                        key={donor.id}
-                        className="hover:bg-amber-50/50 dark:hover:bg-slate-800/40 transition-colors"
-                      >
-                        <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                          {donor.date}
-                        </td>
-                        <td className="py-2.5 px-3 font-heading font-black text-slate-900 dark:text-white uppercase whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                            <span>{donor.name}</span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                          {donor.amount > 0 ? formatCurrency(donor.amount) : "Sukarela"}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
-                          <div className="font-medium text-xs text-slate-900 dark:text-slate-100">
-                            {donor.contributionType}
-                          </div>
-                          {donor.notes && donor.notes !== donor.contributionType && (
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400 italic mt-0.5 line-clamp-1">
-                              "{donor.notes}"
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span className="inline-block px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/15 text-amber-900 dark:text-amber-300 border border-amber-500/30">
-                            {donor.category}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-              {/* Bottom info: Ucapan Terima Kasih & Akuntabilitas */}
-              <div className="p-3.5 sm:p-4 rounded-xl bg-amber-500/10 dark:bg-amber-400/5 border border-amber-500/25 dark:border-amber-400/15 flex flex-col sm:flex-row items-center gap-3 sm:gap-4 text-center sm:text-left">
-                <PizzaMascot size="sm" variant="thankyou" className="shrink-0" speechBubble="TERIMA KASIH!" />
-                <div className="flex-1 min-w-0 space-y-1">
-                  <p className="text-slate-700 dark:text-slate-300 text-xs leading-relaxed font-sans">
-                    Terima kasih yang sebesar-besarnya atas segala bentuk kepedulian dan kebaikan yang telah diberikan. Seluruh dukungan dicatat secara amanah dan dialokasikan sepenuhnya untuk kemaslahatan warga serta kegiatan Paguyuban Pizza Sandy Shores.
-                  </p>
-                  <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
-                    Setelah melakukan transfer, silakan konfirmasi ke Kwaza Waza (No HP IC: <strong>66204074</strong>).
-                  </p>
+                  </div>
                 </div>
+
+                {activeModalTab === "donors" ? (
+                  <>
+                    {/* Quick Stats Banner Periode Terpilih */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-3 rounded-xl border border-black/15 dark:border-white/10 bg-amber-50/70 dark:bg-[#191D28] shadow-xs">
+                      <div>
+                        <span className="block text-[10px] font-mono uppercase text-slate-500 font-bold">
+                          PERIODE AKTIF
+                        </span>
+                        <strong className="font-heading font-black text-sm text-slate-900 dark:text-white uppercase">
+                          {selectedMonthLabel}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] font-mono uppercase text-slate-500 font-bold">
+                          TOTAL ORANG BAIK
+                        </span>
+                        <strong className="font-heading font-black text-sm text-emerald-600 dark:text-emerald-400">
+                          {filteredModalDonors.length} Donatur
+                        </strong>
+                      </div>
+                      <div className="col-span-2 sm:col-span-1">
+                        <span className="block text-[10px] font-mono uppercase text-slate-500 font-bold">
+                          TOTAL TERKUMPUL
+                        </span>
+                        <strong className="font-heading font-black text-sm text-[#DC2626] dark:text-[#FACC15]">
+                          {formatCurrency(totalPeriodAmount)}
+                        </strong>
+                      </div>
+                    </div>
+
+                    {/* Tabel Arsip Donasi */}
+                    {filteredModalDonors.length === 0 ? (
+                      <div className="py-8 sm:py-10 text-center rounded-xl border-2 border-dashed border-black/20 dark:border-white/15 text-slate-500 dark:text-slate-400 font-mono text-xs flex flex-col items-center justify-center gap-2">
+                        <PizzaMascot size="sm" variant="thankyou" speechBubble="Menunggu Donatur Baru..." />
+                        <p className="font-bold text-slate-700 dark:text-slate-200">
+                          Belum ada donasi tercatat untuk periode {selectedMonthLabel}.
+                        </p>
+                        <p className="text-[11px]">
+                          Jadilah Orang Baik pertama yang tercatat di buku kas Sandy Shores!
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto rounded-xl border border-black/15 dark:border-white/10 shadow-xs">
+                        <table className="w-full text-left text-xs border-collapse bg-white dark:bg-[#161922]">
+                          <thead>
+                            <tr className="bg-[#FACC15] text-[#111827] border-b border-black/20 font-heading font-black uppercase text-[10px] sm:text-[11px] tracking-wider">
+                              <th className="py-2.5 px-3 whitespace-nowrap">Tanggal</th>
+                              <th className="py-2.5 px-3">Nama Donatur</th>
+                              <th className="py-2.5 px-3 whitespace-nowrap">Nominal</th>
+                              <th className="py-2.5 px-3">Bentuk Dukungan / Catatan</th>
+                              <th className="py-2.5 px-3 whitespace-nowrap">Kategori</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-black/10 dark:divide-white/10 font-sans">
+                            {filteredModalDonors.map((donor) => (
+                              <tr
+                                key={donor.id}
+                                className="hover:bg-amber-50/50 dark:hover:bg-slate-800/40 transition-colors"
+                              >
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                  {donor.date}
+                                </td>
+                                <td className="py-2.5 px-3 font-heading font-black text-slate-900 dark:text-white uppercase whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                    <span>{donor.name}</span>
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                                  {donor.amount > 0 ? formatCurrency(donor.amount) : "Sukarela"}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
+                                  <div className="font-medium text-xs text-slate-900 dark:text-slate-100">
+                                    {donor.contributionType}
+                                  </div>
+                                  {donor.notes && donor.notes !== donor.contributionType && (
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 italic mt-0.5 line-clamp-1">
+                                      "{donor.notes}"
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <span className="inline-block px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/15 text-amber-900 dark:text-amber-300 border border-amber-500/30">
+                                    {donor.category}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* Bottom info: Ucapan Terima Kasih & Akuntabilitas */}
+                    <div className="p-3.5 sm:p-4 rounded-xl bg-amber-500/10 dark:bg-amber-400/5 border border-amber-500/25 dark:border-amber-400/15 flex flex-col sm:flex-row items-center gap-3 sm:gap-4 text-center sm:text-left">
+                      <PizzaMascot size="sm" variant="thankyou" className="shrink-0" speechBubble="TERIMA KASIH!" />
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <p className="text-slate-700 dark:text-slate-300 text-xs leading-relaxed font-sans">
+                          Terima kasih yang sebesar-besarnya atas segala bentuk kepedulian dan kebaikan yang telah diberikan. Seluruh dukungan dicatat secara amanah dan dialokasikan sepenuhnya untuk kemaslahatan warga serta kegiatan Paguyuban Pizza Sandy Shores.
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                          Setelah melakukan transfer, silakan konfirmasi ke Kwaza Waza (No HP IC: <strong>66204074</strong>).
+                        </p>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  /* TAB TRANSPARANSI PENYALURAN */
+                  <>
+                    {/* Ringkasan Donasi Masuk vs Penyaluran Kegiatan Sosial */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-950/30 flex flex-col gap-1">
+                        <span className="text-[10px] font-mono font-bold uppercase text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                          <TrendingUp size={12} />
+                          <span>Donasi Masuk</span>
+                        </span>
+                        <strong className="font-heading font-black text-base sm:text-lg text-emerald-700 dark:text-emerald-400">
+                          {formatCurrency(totalPeriodAmount)}
+                        </strong>
+                        <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
+                          {filteredModalDonors.length} Donatur ({selectedMonthLabel})
+                        </span>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 dark:bg-rose-950/30 flex flex-col gap-1">
+                        <span className="text-[10px] font-mono font-bold uppercase text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
+                          <TrendingDown size={12} />
+                          <span>Penyaluran Sosial</span>
+                        </span>
+                        <strong className="font-heading font-black text-base sm:text-lg text-[#DC2626] dark:text-rose-400">
+                          {formatCurrency(totalPeriodExpense)}
+                        </strong>
+                        <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
+                          {filteredPublicExpenses.length} Kegiatan Publik
+                        </span>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl border border-amber-500/35 bg-amber-50/80 dark:bg-[#191D28] flex flex-col gap-1">
+                        <span className="text-[10px] font-mono font-bold uppercase text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                          <Wallet size={12} className="text-amber-600 dark:text-[#FACC15]" />
+                          <span>
+                            {netPeriodDonationBalance < 0 ? "Tambahan Kas Internal" : "Cadangan Donasi"}
+                          </span>
+                        </span>
+                        <strong className="font-heading font-black text-base sm:text-lg text-slate-900 dark:text-[#FACC15]">
+                          {netPeriodDonationBalance < 0
+                            ? formatCurrency(Math.abs(netPeriodDonationBalance))
+                            : formatCurrency(netPeriodDonationBalance)}
+                        </strong>
+                        <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
+                          {netPeriodDonationBalance < 0
+                            ? "Selisih ditutup kas internal PPS"
+                            : "Siap untuk agenda sosial berikutnya"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Progress Serapan Dana Sosial */}
+                    <div className="p-3.5 rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#161922] space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-heading font-black uppercase text-slate-800 dark:text-slate-200 text-[11px]">
+                          Serapan Penyaluran Periode {selectedMonthLabel}
+                        </span>
+                        <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                          {absorptionPercent}% Tersalurkan
+                        </span>
+                      </div>
+                      <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            absorptionPercent > 100 ? "bg-[#FACC15]" : "bg-emerald-500"
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, absorptionPercent))}%` }}
+                        />
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 font-sans">
+                        Perbandingan donasi warga yang masuk dengan pengeluaran kegiatan sosial yang dipublikasikan bendahara.
+                      </p>
+                    </div>
+
+                    {/* Tabel Penyaluran Kegiatan Sosial Publik */}
+                    {filteredPublicExpenses.length === 0 ? (
+                      <div className="py-8 sm:py-10 px-4 text-center rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 text-slate-500 dark:text-slate-400 font-mono text-xs flex flex-col items-center justify-center gap-2">
+                        <ShieldCheck size={28} className="text-emerald-500/70" />
+                        <p className="font-bold text-slate-700 dark:text-slate-200">
+                          Belum ada pengeluaran penyaluran tercatat untuk periode {selectedMonthLabel}.
+                        </p>
+                        <p className="text-[11px] max-w-md font-sans">
+                          Setiap pengeluaran yang dicatat Bendahara di buku kas akan otomatis tampil di sini sebagai bentuk transparansi penggunaan dana paguyuban.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto rounded-xl border border-black/15 dark:border-white/10 shadow-xs">
+                        <table className="w-full text-left text-xs border-collapse bg-white dark:bg-[#161922]">
+                          <thead>
+                            <tr className="bg-[#FACC15] text-[#111827] border-b border-black/20 font-heading font-black uppercase text-[10px] sm:text-[11px] tracking-wider">
+                              <th className="py-2.5 px-3 whitespace-nowrap">Tanggal</th>
+                              <th className="py-2.5 px-3">Penyaluran / Kegiatan Sosial</th>
+                              <th className="py-2.5 px-3 whitespace-nowrap">Nominal</th>
+                              <th className="py-2.5 px-3 whitespace-nowrap">Kategori</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-black/10 dark:divide-white/10 font-sans">
+                            {filteredPublicExpenses.map((ex) => (
+                              <tr
+                                key={ex.id}
+                                className="hover:bg-amber-50/50 dark:hover:bg-slate-800/40 transition-colors"
+                              >
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                  {ex.date}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200">
+                                  <div className="font-heading font-bold text-xs text-slate-900 dark:text-white">
+                                    {ex.title}
+                                  </div>
+                                  {ex.notes && (
+                                    <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                                      {ex.notes}
+                                    </div>
+                                  )}
+                                  {ex.responsible && (
+                                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                                      PJ: {ex.responsible}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono font-bold text-[#DC2626] dark:text-rose-400 whitespace-nowrap">
+                                  {formatCurrency(ex.amount)}
+                                </td>
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <span className="inline-block px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-rose-500/10 text-rose-800 dark:text-rose-300 border border-rose-500/25">
+                                    {ex.category}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* Catatan Akuntabilitas Penyaluran */}
+                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-white/[0.04] border border-black/10 dark:border-white/10 flex items-start gap-2.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      <Lock size={14} className="text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed font-sans">
+                        Rincian di atas ditarik langsung secara real-time dari catatan pengeluaran buku kas LSM PPS. Transaksi tertentu yang ditandai privat oleh pengurus tetap terjaga secara internal.
+                      </p>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
-          </div>
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        )}
     </>
   );
 }

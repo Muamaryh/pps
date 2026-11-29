@@ -1125,7 +1125,7 @@ export default function MemberRegistrationModal({
                 <button
                   type="submit"
                   disabled={isSubmitting || Boolean(duplicateMember)}
-                  className={`btn w-full py-3 border border-black/15 font-heading font-black text-sm uppercase shadow-md active:scale-98 flex items-center justify-center gap-2 ${
+                  className={`btn w-full py-3 border border-black/15 font-heading font-black text-sm uppercase shadow-md active:scale-[0.98] flex items-center justify-center gap-2 ${
                     duplicateMember
                       ? "bg-red-500 hover:bg-red-600 text-white cursor-not-allowed opacity-90"
                       : "bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] disabled:opacity-50 cursor-pointer"

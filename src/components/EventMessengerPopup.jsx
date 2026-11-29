@@ -14,25 +14,20 @@ export default function EventMessengerPopup({
 
   const isControlled = typeof controlledIsOpen === "boolean";
   const isOpen = isControlled ? controlledIsOpen : internalIsOpen;
-
-  if (!event) {
-    return null;
-  }
-
-  const activeEvent = event;
-  const isNotificationEnabled = activeEvent.showMessengerNotification !== false;
-  const isOpenStatus = activeEvent.status === "OPEN";
+  const activeEvent = event || null;
+  const isNotificationEnabled = Boolean(activeEvent) && activeEvent.showMessengerNotification !== false;
+  const isOpenStatus = activeEvent?.status === "OPEN";
 
   // Auto pop-up after 1.5 seconds if independent
   useEffect(() => {
-    if (isControlled || !isNotificationEnabled) return;
+    if (!activeEvent || isControlled || !isNotificationEnabled) return;
     const timer = setTimeout(() => {
       setInternalIsOpen(true);
     }, 1500);
     return () => clearTimeout(timer);
-  }, [isControlled, isNotificationEnabled, activeEvent.id]);
+  }, [activeEvent, isControlled, isNotificationEnabled]);
 
-  if (!isNotificationEnabled) {
+  if (!activeEvent || !isNotificationEnabled) {
     return null;
   }
 

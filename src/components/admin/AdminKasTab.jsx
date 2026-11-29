@@ -1,4 +1,5 @@
 import React from "react";
+import { isExpenseShownInPublicTransparency } from "../../services/kasService";
 import {
   DollarSign,
   Plus,
@@ -9,6 +10,7 @@ import {
   Search,
   Edit2,
   Trash2,
+  Lock,
 } from "lucide-react";
 
 export default function AdminKasTab({
@@ -392,8 +394,19 @@ export default function AdminKasTab({
                         </div>
                       </td>
                       <td className="py-2.5 px-3">
-                        <div className="font-sans font-bold text-slate-900 dark:text-slate-100 text-xs">
-                          {tx.title}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-sans font-bold text-slate-900 dark:text-slate-100 text-xs">
+                            {tx.title}
+                          </span>
+                          {!isIncome && !isTransfer && !isExpenseShownInPublicTransparency(tx) && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-slate-300 border border-black/15 dark:border-white/15"
+                              title="Disembunyikan dari tab Transparansi Penyaluran di /donasi"
+                            >
+                              <Lock size={9} />
+                              <span>Privat</span>
+                            </span>
+                          )}
                         </div>
                         {(tx.memberName || tx.memberCid) && (
                           <div className="text-[10px] text-slate-500 font-mono">
