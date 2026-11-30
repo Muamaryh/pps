@@ -4,13 +4,11 @@ import {
   Ticket,
   CheckCircle2,
   XCircle,
-  RefreshCw,
   Trash2,
   Search,
   Copy,
   Users,
   ShieldAlert,
-  Play,
   RotateCcw,
   Plus,
   Settings,
@@ -31,6 +29,7 @@ import {
   formatTicketNumber,
 } from "../services/doorprizeService";
 import BrutalistConfirmModal from "./BrutalistConfirmModal";
+import DoorprizeSpinWheel from "./DoorprizeSpinWheel";
 
 export default function DoorprizeAdminPanel({ onShowToast, onOpenVisitorModal }) {
   const [config, setConfig] = useState(null);
@@ -169,6 +168,25 @@ export default function DoorprizeAdminPanel({ onShowToast, onOpenVisitorModal })
         resolve();
       }, durationMs);
     });
+  }
+
+  async function handleWheelWinnerLanded(landedTicket) {
+    if (!landedTicket) return;
+    try {
+      const res = await drawDoorprizeWinnerCloud(1, {
+        preferredTicketId: landedTicket.id,
+      });
+      const firstNew = res.newlyDrawn?.[0];
+      if (firstNew) {
+        setRollingTicket(firstNew);
+        onShowToast?.(
+          `Pemenang terpilih: #${firstNew.numberFormatted} • ${firstNew.icName} (${firstNew.citizenId || "-"})! Silakan cek KTP IC.`,
+          "success"
+        );
+      }
+    } catch (err) {
+      onShowToast?.(err.message || "Gagal menyimpan pemenang dari roda undian.", "error");
+    }
   }
 
   async function handleDrawWinner(count = 1) {
@@ -615,83 +633,27 @@ export default function DoorprizeAdminPanel({ onShowToast, onOpenVisitorModal })
           <div className="space-y-1">
             <div className="flex items-center justify-between">
               <span className="font-mono font-black text-[10px] uppercase px-2 py-0.5 rounded bg-[#FACC15] text-black border border-black">
-                MESIN UNDIAN ACAK
+                RODA PUTAR UNDIAN
               </span>
               <span className="font-mono text-[11px] text-slate-500 font-bold">
                 Sisa Kuota: {remainingSlots} Pemenang
               </span>
             </div>
             <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-white pt-1">
-              Kocok Nomor Doorprize ({activeConfig.prizePerWinner})
+              Putar Roda Doorprize ({activeConfig.prizePerWinner})
             </h4>
           </div>
 
-          {/* Rolling Number Display Box */}
-          <div className="rounded-xl border border-white/15 bg-slate-950 text-white p-5 text-center shadow-inner relative overflow-hidden">
-            <span className="block font-mono text-[10px] uppercase tracking-widest text-amber-400 font-bold">
-              {isSpinning
-                ? "MENGOCOK NOMOR PESERTA..."
-                : rollingTicket
-                ? "HASIL KOCOKAN TERAKHIR"
-                : "SIAP MENGOCOK PEMENANG"}
-            </span>
-            <div
-              className={`font-heading font-black text-4xl sm:text-5xl my-2 tracking-tight ${
-                isSpinning ? "text-[#FACC15] animate-pulse" : "text-white"
-              }`}
-            >
-              {rollingTicket
-                ? `#${
-                    rollingTicket.numberFormatted ||
-                    formatTicketNumber(rollingTicket.ticketNumber)
-                  }`
-                : "#---"}
-            </div>
-            <div className="font-heading font-bold text-sm text-emerald-400 truncate">
-              {rollingTicket
-                ? `${rollingTicket.icName} (${rollingTicket.citizenId || "-"})`
-                : "Klik tombol kocok di bawah"}
-            </div>
-          </div>
-
-          {/* Draw Action Buttons */}
-          <div className="space-y-2">
-            <button
-              type="button"
-              disabled={isSpinning || eligibleTickets.length === 0 || remainingSlots <= 0}
-              onClick={() => handleDrawWinner(1)}
-              className="w-full py-3 px-4 bg-[#FACC15] hover:bg-yellow-400 text-black border border-black/20 dark:border-white/15 rounded-xl font-heading font-black text-xs sm:text-sm uppercase shadow-sm active:translate-x-0.5 active:translate-y-0.5 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {isSpinning ? (
-                <>
-                  <RefreshCw size={16} className="animate-spin text-[#DC2626]" />
-                  <span>Mengocok Undian...</span>
-                </>
-              ) : (
-                <>
-                  <Play size={16} className="text-[#DC2626] fill-[#DC2626]" />
-                  <span>
-                    Kocok 1 Pemenang ({winners.length + 1}/{maxWinners})
-                  </span>
-                </>
-              )}
-            </button>
-
-            {remainingSlots > 1 && eligibleTickets.length > 1 && (
-              <button
-                type="button"
-                disabled={isSpinning}
-                onClick={() => handleDrawWinner(remainingSlots)}
-                className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 text-[#FACC15] border border-black/20 dark:border-white/15 rounded-xl font-heading font-black text-xs uppercase shadow-xs active:translate-x-0.5 active:translate-y-0.5 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <Dices size={14} />
-                <span>
-                  Kocok Sekaligus {Math.min(remainingSlots, eligibleTickets.length)} Slot
-                  Tersisa
-                </span>
-              </button>
-            )}
-          </div>
+          <DoorprizeSpinWheel
+            eligibleTickets={eligibleTickets}
+            lastWinnerTicket={rollingTicket}
+            remainingSlots={remainingSlots}
+            winnersCount={winners.length}
+            maxWinners={maxWinners}
+            disabled={isSpinning}
+            onWinnerLanded={handleWheelWinnerLanded}
+            onDrawAllRemaining={() => handleDrawWinner(remainingSlots)}
+          />
         </div>
 
         {/* Right Column: 10 Winners Verification & Re-roll List */}

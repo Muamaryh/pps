@@ -11,6 +11,7 @@ export const DISCORD_WEBHOOK_AVATAR_URL = "https://lsmpps.my.id/webhook-avatar.j
 export const DEFAULT_DISCORD_WEBHOOK_CONFIG = {
   webhookUrl: "",
   kasWebhookUrl: "",
+  birthdayWebhookUrl: "",
   enabled: true,
   notifyMemberReg: true,
   notifyMemberDecision: true,
@@ -18,6 +19,7 @@ export const DEFAULT_DISCORD_WEBHOOK_CONFIG = {
   notifyServiceMeeting: true,
   notifyBansos: true,
   notifyKas: true,
+  notifyBirthday: true,
 };
 
 let cachedWebhookConfig = null;
@@ -358,6 +360,20 @@ function buildEmbed(eventType, data = {}) {
       fields: [
         { name: "Status", value: "Aktif & Siap Menerima Laporan Kas", inline: true },
         { name: "Pengirim", value: "Sistem Buku Kas LSM PPS", inline: true },
+      ],
+      footer,
+      timestamp,
+    };
+  }
+
+  if (data?.isBirthdayTest) {
+    return {
+      title: "Tes Koneksi Webhook Ulang Tahun LSM PPS Berhasil",
+      description: "Ucapan ulang tahun otomatis anggota resmi LSM Paguyuban Pizza Sandy Shores (setiap pukul 00:00 WIB) sudah terhubung ke channel ini.",
+      color: 0xfacc15,
+      fields: [
+        { name: "Jadwal Otomatis", value: "Setiap Hari • 00:00 WIB", inline: true },
+        { name: "Pengirim", value: "Portal LSM PPS", inline: true },
       ],
       footer,
       timestamp,

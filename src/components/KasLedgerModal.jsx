@@ -1,12 +1,11 @@
 // ==========================================================================
 // MODAL BUKU KAS & MUTASI KEUANGAN - LSM PAGUYUBAN PIZZA SANDY SHORES
-// Riwayat Transaksi, Filter Arus Kas, Hapus Koreksi, dan Ekspor Excel
+// Riwayat Transaksi, Filter Arus Kas, Hapus Koreksi, dan Laporan Discord
 // ==========================================================================
 
 import React, { useState, useEffect } from "react";
 import {
   X,
-  FileSpreadsheet,
   TrendingUp,
   TrendingDown,
   DollarSign,
@@ -20,7 +19,6 @@ import {
   formatCurrency,
   formatKasDate,
   getKasSummary,
-  exportKasLedgerToExcel,
   deleteKasTransactionCloud,
 } from "../services/kasService";
 import KasCopyModal from "./KasCopyModal";
@@ -103,17 +101,6 @@ export default function KasLedgerModal({
     }
   }
 
-  async function handleExport() {
-    if (transactions.length === 0) {
-      if (onShowToast) onShowToast("Belum ada data transaksi kas untuk diunduh.", "warning");
-      return;
-    }
-    const success = await exportKasLedgerToExcel(transactions, summary);
-    if (success && onShowToast) {
-      onShowToast("File Excel Buku Kas berhasil diunduh.", "success");
-    }
-  }
-
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs"
@@ -149,15 +136,6 @@ export default function KasLedgerModal({
             >
               <Send size={13} />
               <span className="hidden sm:inline">Teruskan ke Discord</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExport}
-              className="py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-heading font-black text-xs border border-emerald-500/70 shadow-sm cursor-pointer flex items-center gap-1.5 rounded-lg active:translate-y-0.5 transition-all"
-              title="Unduh format Excel"
-            >
-              <FileSpreadsheet size={13} />
-              <span className="hidden sm:inline">Ekspor Excel</span>
             </button>
             <button
               type="button"

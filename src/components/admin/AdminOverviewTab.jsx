@@ -10,8 +10,11 @@ import {
   Clock,
   Ticket,
   Dices,
+  Cake,
+  Copy,
 } from "lucide-react";
 import { canAccessAdminTab, isMasterAdmin, getAdminRoleConfig } from "../../utils/adminPermissions";
+import { getBirthdayBuckets, buildBirthdayDiscordMessage } from "../../utils/memberBirthday";
 
 export default function AdminOverviewTab({
   activeAdminName,
@@ -31,6 +34,7 @@ export default function AdminOverviewTab({
   setActiveTab,
   setKasMemberStatusFilter,
   setIsKasExpenseModalOpen,
+  onShowToast,
 }) {
   const isMaster = isMasterAdmin(currentAdmin);
   const roleCfg = getAdminRoleConfig(currentAdmin);
@@ -55,6 +59,17 @@ export default function AdminOverviewTab({
   const newSubCount = submissions.filter((s) => !s.status || s.status === "pending").length;
   const inProgressSubCount = submissions.filter((s) => s.status === "in_progress").length;
   const openSubCount = newSubCount + inProgressSubCount;
+
+  const birthdayBuckets = getBirthdayBuckets(approvedMembersList, 7);
+  const canViewBirthdays = isMaster || canViewMembersDb || canVerifyMembers;
+
+  function handleCopyBirthdayGreeting(member, info) {
+    const text = buildBirthdayDiscordMessage(member, info);
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      navigator.clipboard.writeText(text);
+      onShowToast?.(`Ucapan ulang tahun untuk ${member.fullName} berhasil disalin!`, "success");
+    }
+  }
 
   return (
     <div className="flex flex-col gap-4 sm:gap-5">
@@ -454,6 +469,127 @@ export default function AdminOverviewTab({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Pengingat Ulang Tahun Anggota (Hari Ini & 7 Hari Ke Depan) */}
+      {canViewBirthdays && (
+        <div className="card-brutal p-4 sm:p-5 bg-[var(--card-bg)] border border-black/15 dark:border-white/10 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2 border-b border-black/10 dark:border-white/10 pb-2.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Cake size={16} className="text-[#DC2626] dark:text-[#FACC15]" />
+              <h4 className="font-heading font-black text-xs sm:text-sm uppercase text-slate-900 dark:text-slate-100">
+                Ulang Tahun Anggota
+              </h4>
+              {birthdayBuckets.today.length > 0 && (
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-black bg-[#FACC15] text-slate-950 border border-amber-500/80">
+                  {birthdayBuckets.today.length} Hari Ini
+                </span>
+              )}
+            </div>
+            {canViewMembersDb && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("members_db")}
+                className="text-xs font-heading font-black text-[#DC2626] dark:text-[#FACC15] hover:underline cursor-pointer"
+              >
+                Database Anggota &rarr;
+              </button>
+            )}
+          </div>
+
+          {birthdayBuckets.today.length === 0 && birthdayBuckets.upcoming.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400 py-1">
+              Tidak ada anggota yang berulang tahun hari ini maupun dalam 7 hari ke depan.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              {birthdayBuckets.today.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <span className="text-[10px] font-mono font-black uppercase text-amber-800 dark:text-[#FACC15]">
+                    Hari Ini
+                  </span>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {birthdayBuckets.today.map(({ member, info }) => (
+                      <div
+                        key={member.id}
+                        className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-400/70 dark:border-amber-500/40 flex items-center justify-between gap-2.5"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-full overflow-hidden border border-amber-500/70 bg-[#FACC15] flex items-center justify-center shrink-0">
+                            {member.profilePhoto ? (
+                              <img
+                                src={member.profilePhoto}
+                                alt={member.fullName}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span className="font-heading font-black text-xs text-slate-950">
+                                {(member.fullName || "W").slice(0, 1).toUpperCase()}
+                              </span>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-heading font-black text-xs text-slate-950 dark:text-white truncate">
+                              {member.fullName}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 truncate">
+                              {info.birthdayDateLabel}
+                              {info.turningAge ? ` • Ke-${info.turningAge}` : ""}
+                              {member.discordTag ? ` • ${member.discordTag}` : ""}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleCopyBirthdayGreeting(member, info)}
+                          className="btn py-1.5 px-2.5 rounded-lg bg-[#FACC15] hover:bg-yellow-400 text-slate-950 text-[10px] font-heading font-black border border-amber-500/80 shadow-xs flex items-center gap-1 shrink-0 cursor-pointer"
+                          title="Salin ucapan ulang tahun siap tempel ke Discord"
+                        >
+                          <Copy size={11} />
+                          <span>Salin Ucapan</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {birthdayBuckets.upcoming.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[10px] font-mono font-bold uppercase text-slate-500 dark:text-slate-400">
+                    7 Hari Ke Depan
+                  </span>
+                  <div className="divide-y divide-black/10 dark:divide-white/10 border border-black/10 dark:border-white/10 rounded-lg overflow-hidden bg-white dark:bg-[#1A1D26]">
+                    {birthdayBuckets.upcoming.map(({ member, info }) => (
+                      <div
+                        key={member.id}
+                        className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-black bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 border border-black/10 dark:border-white/10 shrink-0">
+                            {info.daysUntil === 1 ? "Besok" : `H-${info.daysUntil}`}
+                          </span>
+                          <span className="font-heading font-bold text-slate-900 dark:text-slate-100 truncate">
+                            {member.fullName}
+                          </span>
+                          {member.discordTag && (
+                            <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-300 truncate hidden sm:inline">
+                              ({member.discordTag})
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                          {info.birthdayDateLabel}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

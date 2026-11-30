@@ -64,117 +64,138 @@ h1, h2, h3, h4, h5, h6 {
   letter-spacing: normal;
 }
 
-/* Syndicate Noir Button Utility */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background-color: var(--btn-yellow);
-  color: #111827;
-  border: 1px solid rgba(250, 204, 21, 0.5);
-  border-radius: var(--radius);
-  padding: 10px 20px;
-  font-size: 13px;
-  font-weight: 800;
-  cursor: pointer;
-  box-shadow: 0 4px 15px rgba(250, 204, 21, 0.2);
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  text-transform: uppercase;
-  font-family: var(--font-heading);
-  letter-spacing: 0.04em;
-  user-select: none;
-}
+/* Syndicate Noir Button Utility (layered so Tailwind bg/text/hover/active utilities always win cleanly) */
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background-color: var(--btn-yellow);
+    color: #111827;
+    border: 1px solid rgba(250, 204, 21, 0.5);
+    border-radius: var(--radius);
+    padding: 10px 20px;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+    transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.15s ease, box-shadow 0.18s ease, filter 0.15s ease;
+    text-transform: uppercase;
+    font-family: var(--font-heading);
+    letter-spacing: 0.04em;
+    user-select: none;
+  }
 
-.btn:hover {
-  transform: translateY(-1.5px);
-  box-shadow: 0 6px 22px rgba(250, 204, 21, 0.35);
-  filter: brightness(1.05);
-}
+  .btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+    filter: brightness(1.04);
+  }
 
-.btn:active {
-  transform: translateY(0.5px);
-  box-shadow: 0 2px 8px rgba(250, 204, 21, 0.2);
-}
+  .btn:active:not(:disabled) {
+    transform: translateY(0.5px) scale(0.98);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+    filter: brightness(0.94);
+  }
 
-.btn-red {
-  background-color: var(--btn-red);
-  color: #FFFFFF;
-  border: 1px solid rgba(239, 68, 68, 0.45);
-  box-shadow: 0 4px 15px rgba(220, 38, 38, 0.25);
-}
+  .btn:disabled {
+    cursor: not-allowed;
+    transform: none;
+    filter: none;
+  }
 
-.btn-red:hover {
-  background-color: #B91C1C;
-  box-shadow: 0 6px 25px rgba(220, 38, 38, 0.45);
-}
+  .btn-red {
+    background-color: var(--btn-red);
+    color: #FFFFFF;
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    box-shadow: 0 4px 15px rgba(220, 38, 38, 0.25);
+  }
 
-.btn-secondary {
-  background-color: #FFFFFF;
-  color: #0F172A;
-  border: 1.5px solid rgba(15, 23, 42, 0.28);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
-}
+  .btn-red:hover:not(:disabled) {
+    background-color: #B91C1C;
+    box-shadow: 0 6px 22px rgba(220, 38, 38, 0.4);
+  }
 
-.btn-secondary:hover {
-  background-color: #F8FAFC;
-  border-color: rgba(15, 23, 42, 0.45);
-  color: #0F172A;
-}
+  .btn-red:active:not(:disabled) {
+    background-color: #991B1B;
+  }
 
-html.dark .btn-secondary {
-  background-color: rgba(255, 255, 255, 0.05);
-  color: #E2E8F0;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
-}
+  .btn-secondary {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border: 1.5px solid rgba(15, 23, 42, 0.28);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  }
 
-html.dark .btn-secondary:hover {
-  background-color: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.25);
-  color: #FFFFFF;
-}
+  .btn-secondary:hover:not(:disabled) {
+    background-color: #F8FAFC;
+    border-color: rgba(15, 23, 42, 0.45);
+    color: #0F172A;
+  }
 
-/* Dedicated Square Icon Button */
-.btn-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 42px;
-  height: 42px;
-  min-width: 42px;
-  min-height: 42px;
-  padding: 0 !important;
-  background-color: #FFFFFF;
-  color: #0F172A;
-  border: 1.5px solid rgba(15, 23, 42, 0.26);
-  border-radius: var(--radius);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  user-select: none;
-}
+  .btn-secondary:active:not(:disabled) {
+    background-color: #E2E8F0;
+  }
 
-.btn-icon:hover {
-  transform: translateY(-1.5px);
-  background-color: #F8FAFC;
-  border-color: rgba(15, 23, 42, 0.45);
-}
+  :where(html.dark) .btn-secondary {
+    background-color: rgba(255, 255, 255, 0.06);
+    color: #E2E8F0;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.35);
+  }
 
-html.dark .btn-icon {
-  background-color: rgba(255, 255, 255, 0.05);
-  color: var(--text);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
-}
+  :where(html.dark) .btn-secondary:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #FFFFFF;
+  }
 
-html.dark .btn-icon:hover {
-  background-color: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.25);
-}
+  :where(html.dark) .btn-secondary:active:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.18);
+  }
 
-.btn-icon:active {
-  transform: translateY(0.5px);
+  /* Dedicated Square Icon Button */
+  .btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+    min-height: 42px;
+    padding: 0 !important;
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border: 1.5px solid rgba(15, 23, 42, 0.26);
+    border-radius: var(--radius);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+    cursor: pointer;
+    transition: all 0.18s ease;
+    user-select: none;
+  }
+
+  .btn-icon:hover:not(:disabled) {
+    transform: translateY(-1px);
+    background-color: #F8FAFC;
+    border-color: rgba(15, 23, 42, 0.45);
+  }
+
+  :where(html.dark) .btn-icon {
+    background-color: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.35);
+  }
+
+  :where(html.dark) .btn-icon:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.25);
+  }
+
+  .btn-icon:active:not(:disabled) {
+    transform: translateY(0.5px) scale(0.97);
+  }
 }
 
 /* Syndicate Noir Card Utility */

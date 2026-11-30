@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   AlertCircle,
   Clock,
+  Calendar,
   Briefcase,
   Shield,
   Eye,
@@ -47,6 +48,7 @@ export default function MemberRegistrationModal({
   const [formData, setFormData] = useState({
     fullName: "",
     icNumber: "",
+    dob: "",
     phone: "",
     discordTag: "",
     profilePhoto: "",
@@ -179,12 +181,13 @@ export default function MemberRegistrationModal({
     })
       .then((scanResult) => {
         if (scanResult.success) {
-          const { firstName, lastName, citizenId, fullName, citizenIdCandidates } = scanResult.fields;
+          const { firstName, lastName, citizenId, fullName, dob, citizenIdCandidates } = scanResult.fields;
           const scannedFullName = (
             fullName || [firstName, lastName].filter(Boolean).join(" ")
           )
             .trim()
             .toUpperCase();
+          const scannedDob = String(dob || "").trim();
 
           const candidates = Array.isArray(citizenIdCandidates) && citizenIdCandidates.length > 0
             ? citizenIdCandidates
@@ -195,13 +198,14 @@ export default function MemberRegistrationModal({
             ...prev,
             fullName: scannedFullName || prev.fullName,
             icNumber: citizenId || prev.icNumber,
+            dob: scannedDob || prev.dob,
           }));
 
-          if (scannedFullName || citizenId) {
+          if (scannedFullName || citizenId || scannedDob) {
             setOcrSuccess(true);
             if (onShowToast) {
               onShowToast(
-                `KTP berhasil dipindai! ${scannedFullName ? `Nama: ${scannedFullName}` : ""} ${citizenId ? `• CID: ${citizenId}` : ""}`,
+                `KTP berhasil dipindai! ${scannedFullName ? `Nama: ${scannedFullName}` : ""} ${citizenId ? `• CID: ${citizenId}` : ""} ${scannedDob ? `• DOB: ${scannedDob}` : ""}`,
                 "success"
               );
             }
@@ -383,6 +387,7 @@ export default function MemberRegistrationModal({
       sendDiscordNotification("MEMBER_REGISTRATION", {
         fullName: formData.fullName.trim().toUpperCase(),
         icNumber: formData.icNumber.trim().toUpperCase(),
+        dob: formData.dob.trim(),
         phone: formData.phone.trim(),
         discordTag: formData.discordTag.trim(),
         statusTime: formData.statusTime.trim(),
@@ -393,6 +398,7 @@ export default function MemberRegistrationModal({
         id: result.id,
         fullName: formData.fullName.trim(),
         icNumber: formData.icNumber.trim(),
+        dob: formData.dob.trim(),
         phone: formData.phone.trim(),
         discordTag: formData.discordTag.trim(),
         statusTime: formData.statusTime.trim(),
@@ -426,6 +432,7 @@ export default function MemberRegistrationModal({
     setFormData({
       fullName: "",
       icNumber: "",
+      dob: "",
       phone: "",
       discordTag: "",
       profilePhoto: "",
@@ -1018,6 +1025,23 @@ export default function MemberRegistrationModal({
                           ))}
                         </div>
                       )}
+                    </div>
+
+                    {/* Date of Birth (DOB) dari KTP IC */}
+                    <div className="sm:col-span-2">
+                      <label className="card-label text-slate-700 dark:text-slate-300 block mb-1">
+                        Date of Birth / Tanggal Lahir IC (DOB)
+                      </label>
+                      <div className="relative">
+                        <Calendar size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                        <input
+                          type="text"
+                          placeholder="Contoh: 1998-08-17 (otomatis terisi dari scan KTP)"
+                          value={formData.dob}
+                          onChange={(e) => setFormData({ ...formData, dob: e.target.value })}
+                          className="input-field !pl-9 text-xs font-mono font-bold w-full"
+                        />
+                      </div>
                     </div>
 
                     {/* Data Status HUD (Waktu, Job, Gang) */}

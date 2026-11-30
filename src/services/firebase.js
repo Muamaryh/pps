@@ -624,6 +624,7 @@ export async function saveDiscordWebhookConfig(config = {}) {
   const payload = {
     webhookUrl: String(config.webhookUrl || "").trim(),
     kasWebhookUrl: String(config.kasWebhookUrl || "").trim(),
+    birthdayWebhookUrl: String(config.birthdayWebhookUrl || "").trim(),
     enabled: config.enabled !== false,
     notifyMemberReg: config.notifyMemberReg !== false,
     notifyMemberDecision: config.notifyMemberDecision !== false,
@@ -631,6 +632,7 @@ export async function saveDiscordWebhookConfig(config = {}) {
     notifyServiceMeeting: config.notifyServiceMeeting !== false,
     notifyBansos: config.notifyBansos !== false,
     notifyKas: config.notifyKas !== false,
+    notifyBirthday: config.notifyBirthday !== false,
     updatedAt: new Date().toISOString(),
   };
   await setDoc(doc(db, "pps_website", "discord_webhook_config"), payload, { merge: true });

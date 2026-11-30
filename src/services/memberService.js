@@ -407,6 +407,7 @@ export async function submitMemberCloud(data) {
   const payload = {
     fullName: (data.fullName || "").trim().toUpperCase(),
     icNumber: (data.icNumber || "").trim().toUpperCase(),
+    dob: (data.dob || "").trim(),
     phone: (data.phone || "").trim(),
     discordTag: (data.discordTag || "").trim(),
     profilePhoto: data.profilePhoto || "",
@@ -1278,6 +1279,7 @@ export async function exportMembersToExcel(members) {
       "ID Anggota": m.id,
       "NAMA IC": m.fullName || "-",
       "NO KTP IC": m.icNumber || "-",
+      "DATE OF BIRTH (DOB)": m.dob || "-",
       "NO TLP/WA IC": m.phone || "-",
       "DISCORD (OOC)": m.discordTag || "-",
       "Status Kas ($4.000)": kasSub.isActive
@@ -1300,6 +1302,7 @@ export async function exportMembersToExcel(members) {
     { wch: 22 },
     { wch: 26 },
     { wch: 18 },
+    { wch: 16 },
     { wch: 18 },
     { wch: 18 },
     { wch: 26 },
@@ -1357,6 +1360,7 @@ export async function exportMembersToZip(members) {
       "ID Anggota": m.id,
       "NAMA IC": m.fullName || "-",
       "NO KTP IC": m.icNumber || "-",
+      "DATE OF BIRTH (DOB)": m.dob || "-",
       "NO TLP/WA IC": m.phone || "-",
       "DISCORD (OOC)": m.discordTag || "-",
       "Status Kas ($4.000)": kasSub.isActive
@@ -1379,6 +1383,7 @@ export async function exportMembersToZip(members) {
     { wch: 22 },
     { wch: 26 },
     { wch: 18 },
+    { wch: 16 },
     { wch: 18 },
     { wch: 18 },
     { wch: 26 },

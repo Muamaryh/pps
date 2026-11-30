@@ -453,7 +453,7 @@ export async function claimDoorprizeTicketCloud({ icName, citizenId }) {
  * Mengocok pemenang doorprize secara acak dari peserta yang berstatus ACTIVE
  * dan belum pernah menang / belum didiskualifikasi.
  */
-export async function drawDoorprizeWinnerCloud(drawCount = 1) {
+export async function drawDoorprizeWinnerCloud(drawCount = 1, options = {}) {
   const [config, tickets] = await Promise.all([
     loadDoorprizeConfigCloud(),
     loadDoorprizeTicketsCloud(),
@@ -486,12 +486,19 @@ export async function drawDoorprizeWinnerCloud(drawCount = 1) {
   const countToDraw = Math.min(drawCount, remainingSlots, eligiblePool.length);
   const poolCopy = [...eligiblePool];
   const newlyDrawn = [];
+  const preferredTicketId = options?.preferredTicketId || null;
 
   const db = getDoorprizeDb();
 
   for (let i = 0; i < countToDraw; i++) {
-    const randIndex = Math.floor(Math.random() * poolCopy.length);
-    const chosen = poolCopy.splice(randIndex, 1)[0];
+    let chosenIdx = -1;
+    if (i === 0 && preferredTicketId) {
+      chosenIdx = poolCopy.findIndex((t) => t.id === preferredTicketId);
+    }
+    if (chosenIdx < 0) {
+      chosenIdx = Math.floor(Math.random() * poolCopy.length);
+    }
+    const chosen = poolCopy.splice(chosenIdx, 1)[0];
     const nowIso = new Date().toISOString();
 
     const winnerEntry = {

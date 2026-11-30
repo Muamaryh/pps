@@ -1081,6 +1081,40 @@ export default function AdminSecurityTab({
                 </p>
               </div>
 
+              {/* Dedicated Birthday Webhook URL Input */}
+              <div className="space-y-1.5 pt-2 border-t border-black/10 dark:border-white/10">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-heading font-black uppercase text-slate-700 dark:text-slate-300">
+                    URL Webhook Khusus Ulang Tahun Anggota (Otomatis 00:00 WIB)
+                  </label>
+                  <span className="text-[10px] font-mono text-amber-700 dark:text-[#FACC15]">
+                    {discordWebhookConfig.birthdayWebhookUrl?.trim() ? "Channel Terpisah" : "Ikut Webhook Utama"}
+                  </span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="password"
+                    placeholder="Masukkan URL Webhook channel pengumuman / ulang tahun Discord..."
+                    value={discordWebhookConfig.birthdayWebhookUrl || ""}
+                    onChange={(e) =>
+                      setDiscordWebhookConfig((prev) => ({ ...prev, birthdayWebhookUrl: e.target.value }))
+                    }
+                    className="input-field font-mono text-xs flex-1 bg-slate-50 dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 rounded-xl"
+                  />
+                  <button
+                    type="button"
+                    disabled={isTestingWebhook}
+                    onClick={() => handleTestDiscordWebhook("birthday")}
+                    className="btn py-2 px-3.5 rounded-xl bg-[#FACC15] hover:bg-yellow-400 text-slate-950 text-xs font-heading font-bold border border-amber-500/80 shadow-xs cursor-pointer disabled:opacity-50 transition-colors"
+                  >
+                    {isTestingWebhook ? "Mengirim..." : "Tes Ultah"}
+                  </button>
+                </div>
+                <p className="text-[10px] text-slate-500 leading-relaxed">
+                  Setiap hari tepat pukul <strong>00:00 WIB</strong>, sistem otomatis memeriksa DOB anggota resmi dan mengirim ucapan selamat ulang tahun ke channel ini (jika kosong, ikut URL Webhook Utama).
+                </p>
+              </div>
+
               {/* Event Toggles */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                 {[
@@ -1091,6 +1125,7 @@ export default function AdminSecurityTab({
                   { key: "notifyServiceMeeting", label: "Permintaan Jadwal Meeting" },
                   { key: "notifyBansos", label: "Klaim Bantuan Sosial (Bansos)" },
                   { key: "notifyKas", label: "Catat Keuangan / Kas (Masuk & Keluar)" },
+                  { key: "notifyBirthday", label: "Ucapan Ulang Tahun Anggota (00:00 WIB)" },
                 ].map((item) => (
                   <label
                     key={item.key}

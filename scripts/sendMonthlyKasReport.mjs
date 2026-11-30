@@ -7,6 +7,7 @@
 const KAS_PROJECT_ID = "pendaftaran-paps";
 const CONFIG_PROJECT_ID = "branda-pps";
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+const DISCORD_WEBHOOK_AVATAR_URL = "https://lsmpps.my.id/webhook-avatar.jpg";
 
 const INDO_MONTHS = [
   "Januari", "Februari", "Maret", "April", "Mei", "Juni",
@@ -330,6 +331,7 @@ function buildMonthlyEmbeds(allTx, targetYear, targetMonthIdx, monthLabel) {
       color: 0xfacc15,
       footer: {
         text: `LSM Paguyuban Pizza Sandy Shores Laporan Bulanan Otomatis${partSuffix}`,
+        icon_url: DISCORD_WEBHOOK_AVATAR_URL,
       },
       timestamp: nowIso,
     };
@@ -339,6 +341,7 @@ function buildMonthlyEmbeds(allTx, targetYear, targetMonthIdx, monthLabel) {
 async function postEmbedToDiscord(webhookUrl, embed) {
   const baseBody = {
     username: "Portal LSM PPS",
+    avatar_url: DISCORD_WEBHOOK_AVATAR_URL,
     embeds: [embed],
   };
   let res = await fetch(webhookUrl, {

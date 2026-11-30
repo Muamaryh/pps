@@ -4,7 +4,6 @@ import {
   Plus,
   Search,
   X,
-  FileSpreadsheet,
   Clock,
   CheckCircle2,
   AlertTriangle,
@@ -43,7 +42,6 @@ import {
   updateJasraDistributionCloud,
   deleteJasraDistributionCloud,
   purgeExpiredBatchKtpPhotosCloud,
-  exportJasraDistributionsToExcel,
   syncJasraWithMembersCloud,
   isValidJasraBatch,
   getActiveJasraBatch,
@@ -713,20 +711,6 @@ export default function JasraPanel({
     });
   }
 
-  async function handleExportExcel() {
-    if (allDistributions.length === 0) {
-      if (onShowToast) onShowToast("Belum ada data penyaluran voucher pada gelombang ini untuk diunduh.", "warning");
-      return;
-    }
-    try {
-      await exportJasraDistributionsToExcel(allDistributions, viewedBatch);
-      if (onShowToast) onShowToast("Laporan penyaluran voucher Jasra berhasil diunduh!", "success");
-    } catch (err) {
-      console.error("Gagal export Excel Jasra:", err);
-      if (onShowToast) onShowToast("Gagal mengunduh laporan Excel.", "error");
-    }
-  }
-
   function handlePurgeExpiredKtpPhotos() {
     if (isPurgingOldKtp) return;
     if (expiredKtpPhotoCount === 0) {
@@ -736,7 +720,7 @@ export default function JasraPanel({
     setConfirmModalState({
       isOpen: true,
       title: "Bersihkan Foto KTP Lama",
-      message: `Bersihkan ${expiredKtpPhotoCount} foto KTP dari gelombang batch Jasra lama/kedaluwarsa untuk menghemat ruang database? Catatan nama, Citizen ID, jumlah voucher, dan laporan Excel tetap aman dan utuh 100%.`,
+      message: `Bersihkan ${expiredKtpPhotoCount} foto KTP dari gelombang batch Jasra lama/kedaluwarsa untuk menghemat ruang database? Catatan nama, Citizen ID, jumlah voucher, dan data riwayat tetap aman dan utuh 100%.`,
       confirmText: "Ya, Bersihkan",
       variant: "warning",
       onConfirm: async () => {

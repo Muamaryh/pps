@@ -5,7 +5,6 @@ import {
   Plus,
   TrendingDown,
   ArrowLeftRight,
-  FileSpreadsheet,
   Send,
   Search,
   Edit2,
@@ -29,7 +28,6 @@ export default function AdminKasTab({
   setIsKasExpenseModalOpen,
   setIsKasTransferModalOpen,
   setIsKasCopyModalOpen,
-  handleExportKasExcel,
   handleOpenEditKasTx,
   handleDeleteKasTx,
 }) {
@@ -61,7 +59,7 @@ export default function AdminKasTab({
           <button
             type="button"
             onClick={() => setActiveTab("member_kas")}
-            className="py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] sm:text-xs font-heading font-black border border-black/20 dark:border-white/15 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 transition-all cursor-pointer rounded"
+            className="btn py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-[#FACC15] hover:bg-amber-400 text-slate-950 text-[11px] sm:text-xs font-heading font-black border border-amber-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer rounded-xl"
             title="Buka menu khusus pencatatan iuran kas anggota LSM"
           >
             <DollarSign size={15} className="shrink-0" />
@@ -71,7 +69,7 @@ export default function AdminKasTab({
           <button
             type="button"
             onClick={() => setIsKasIncomeModalOpen(true)}
-            className="py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-heading font-black border border-emerald-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 transition-all cursor-pointer rounded"
+            className="btn py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-heading font-black border border-emerald-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer rounded-xl"
             title="Catat dana masuk baru (donasi warga, sponsorship, hasil UMKM, dll)"
           >
             <Plus size={15} className="shrink-0" />
@@ -81,7 +79,7 @@ export default function AdminKasTab({
           <button
             type="button"
             onClick={() => setIsKasExpenseModalOpen(true)}
-            className="py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] sm:text-xs font-heading font-black border border-red-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 transition-all cursor-pointer rounded"
+            className="btn py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] sm:text-xs font-heading font-black border border-red-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer rounded-xl"
             title="Catat pengeluaran baru kas LSM"
           >
             <TrendingDown size={15} className="shrink-0" />
@@ -91,7 +89,7 @@ export default function AdminKasTab({
           <button
             type="button"
             onClick={() => setIsKasTransferModalOpen(true)}
-            className="py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] sm:text-xs font-heading font-black border border-indigo-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 transition-all cursor-pointer rounded"
+            className="btn py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] sm:text-xs font-heading font-black border border-indigo-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer rounded-xl"
             title="Pindahkan saldo antar bendahara (Kas Oita <-> Kas Darren) tanpa masuk pengeluaran"
           >
             <ArrowLeftRight size={15} className="shrink-0" />
@@ -100,19 +98,8 @@ export default function AdminKasTab({
 
           <button
             type="button"
-            onClick={handleExportKasExcel}
-            disabled={kasTransactions.length === 0}
-            className="py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-xs font-heading font-black border border-black/20 dark:border-white/15 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-50 transition-all cursor-pointer rounded"
-            title="Download seluruh mutasi kas dalam format Excel (.xlsx)"
-          >
-            <FileSpreadsheet size={15} className="shrink-0" />
-            <span className="truncate">Ekspor Excel</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setIsKasCopyModalOpen(true)}
-            className="py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-[#5865F2] hover:bg-[#4752C4] text-white text-[11px] sm:text-xs font-heading font-black border border-indigo-400/70 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 transition-all cursor-pointer rounded"
+            className="btn py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-[#5865F2] hover:bg-[#4752C4] text-white text-[11px] sm:text-xs font-heading font-black border border-indigo-400/70 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer rounded-xl col-span-2 sm:col-span-1"
             title="Teruskan laporan lengkap atau ringkasan saldo kas langsung ke Discord Keuangan"
           >
             <Send size={14} className="shrink-0" />

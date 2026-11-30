@@ -1,0 +1,36 @@
+name: Ucapan Ulang Tahun Anggota LSM PPS
+
+on:
+  schedule:
+    # 17:00 UTC = 00:00 WIB setiap hari
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: 'Tanggal target (opsional, format YYYY-MM-DD, contoh: 2026-11-30). Kosongkan untuk hari ini (WIB).'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Mode simulasi saja (true = hanya cetak log, tidak kirim ke Discord)'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  send-birthday-alerts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Kirim Ucapan Ulang Tahun Anggota ke Discord
+        env:
+          FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          TARGET_DATE: ${{ inputs.target_date || '' }}
+          DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+        run: node scripts/sendDailyBirthdayAlerts.mjs

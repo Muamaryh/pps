@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
-import { X, Lock, Save, RotateCcw, Plus, Trash2, Shield, Layout, LayoutDashboard, FileText, Users, Camera, Compass, Target, LogOut, Inbox, Phone, MessageSquare, Tag, CheckCircle2, Maximize2, ExternalLink, ShieldCheck, ShieldAlert, KeyRound, AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Users2, User, FileSpreadsheet, Archive, Search, Download, Eye, EyeOff, Ticket, CheckSquare, Square, DollarSign, Gift, Check, Clock, Calendar, Edit2, Settings2, SlidersHorizontal, Dices, CreditCard, Fuel, Utensils, Wheat, ShoppingBag, Package, TrendingDown, TrendingUp, Copy, HeartHandshake, ScanLine, Menu, Landmark, Wallet, GitBranch, UserMinus, UserX, UserCheck, UserPlus, Briefcase, AlertCircle, Upload, Loader2, Layers, Send, ArrowLeftRight, ClipboardCheck } from "lucide-react";
+import { X, Lock, Save, RotateCcw, Plus, Trash2, Shield, Layout, LayoutDashboard, FileText, Users, Camera, Compass, Target, LogOut, Inbox, Phone, MessageSquare, Tag, CheckCircle2, Maximize2, ExternalLink, ShieldCheck, ShieldAlert, KeyRound, AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Users2, User, Archive, Search, Download, Eye, EyeOff, Ticket, CheckSquare, Square, DollarSign, Gift, Check, Clock, Calendar, Edit2, Settings2, SlidersHorizontal, Dices, CreditCard, Fuel, Utensils, Wheat, ShoppingBag, Package, TrendingDown, TrendingUp, Copy, HeartHandshake, ScanLine, Menu, Landmark, Wallet, GitBranch, UserMinus, UserX, UserCheck, UserPlus, Briefcase, AlertCircle, Upload, Loader2, Layers, Send, ArrowLeftRight, ClipboardCheck, Cake } from "lucide-react";
 import { saveCloudData, resetCloudData, loadCloudData, loadSubmissions, updateSubmissions, loadAdminAccountsConfig, saveAdminAccountsConfig, loadAdminActivityLogsCloud, logAdminActivityCloud } from "../services/firebase";
 import {
   subscribeMembersCloud,
@@ -8,7 +8,6 @@ import {
   rejectMemberCloud,
   revertMemberToPendingCloud,
   purgeApprovedHudPhotosCloud,
-  exportMembersToExcel,
   exportMembersToZip,
   updateMemberKasAndVoucherCloud,
   getMemberKasSubscription,
@@ -31,12 +30,10 @@ import {
   subscribeExternalJasraCloud,
   saveExternalJasraCloud,
   deleteExternalJasraCloud,
-  exportExternalJasraToExcel,
   subscribeDismissedMembersCloud,
   dismissMemberCloud,
   restoreMemberCloud,
   deleteDismissedMemberPermanentlyCloud,
-  exportDismissedMembersToExcel,
   formatDismissedDateTime,
   cleanupDuplicateMembersCloud,
   updateMemberProfileCloud,
@@ -57,7 +54,6 @@ import {
   deleteEventRegistrationCloud,
   toggleEventCheckinCloud,
   toggleEventFeePaymentCloud,
-  exportEventRegistrationsToExcel,
   subscribeEventsCloud,
   saveEventCloud,
   deleteEventCloud,
@@ -69,7 +65,6 @@ import {
   subscribeBansosClaimsCloud,
   toggleBansosStatusCloud,
   deleteBansosClaimCloud,
-  exportBansosToExcel,
   loadBansosProgramsCloud,
   subscribeBansosProgramsCloud,
   saveBansosProgramCloud,
@@ -125,13 +120,18 @@ import {
   formatRupiah,
   formatCurrency,
   formatKasDate,
-  exportKasLedgerToExcel,
   updateKasTransactionCloud,
   deleteKasTransactionCloud,
   isExpenseShownInPublicTransparency,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
 } from "../services/kasService";
+import {
+  getBirthdayBuckets,
+  getMemberBirthdayStatus,
+  getTodayDateKey,
+  buildBirthdayDiscordMessage,
+} from "../utils/memberBirthday";
 
 const LEGACY_ADMIN_STORAGE_KEY = "pps_admin_session";
 const ADMIN_ACCOUNT_SESSION_KEY = "pps_admin_account_session_v2";
@@ -698,13 +698,15 @@ export default function AdminModal({
     isSubmitting: false,
   });
 
-  // Edit Member Profile Modal State (Ganti Identitas / Foto / KTP / No HP)
+  // Edit Member Profile Modal State (Ganti Identitas / Foto / KTP / No HP / DOB)
   const [editMemberModal, setEditMemberModal] = useState({
     isOpen: false,
     member: null,
     fullName: "",
     icNumber: "",
+    dob: "",
     phone: "",
+    discordTag: "",
     statusJob: "",
     statusGang: "",
     profilePhoto: "",
@@ -733,6 +735,60 @@ export default function AdminModal({
   // Jasra Government Batches & Distributions State
   const [jasraBatches, setJasraBatches] = useState([]);
   const [jasraDistributions, setJasraDistributions] = useState([]);
+
+  // Notifikasi Pop-up Ulang Tahun Anggota (otomatis 1x per hari di /admin)
+  const [birthdayPopupOpen, setBirthdayPopupOpen] = useState(false);
+  const birthdayPopupCheckedRef = useRef(false);
+
+  const todayBirthdayMembers = React.useMemo(() => {
+    const approved = (membersList || []).filter(
+      (m) => !m.status || m.status === "APPROVED"
+    );
+    return getBirthdayBuckets(approved, 0).today;
+  }, [membersList]);
+
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated) {
+      birthdayPopupCheckedRef.current = false;
+      return;
+    }
+    if (birthdayPopupCheckedRef.current || todayBirthdayMembers.length === 0) return;
+
+    const canSeeBirthdayAlert =
+      isMasterAdmin(currentAdmin) ||
+      canAccessAdminTab(currentAdmin, "members_db") ||
+      canAccessAdminTab(currentAdmin, "member_registrations") ||
+      canAccessAdminTab(currentAdmin, "overview");
+    if (!canSeeBirthdayAlert) return;
+
+    birthdayPopupCheckedRef.current = true;
+    try {
+      const todayKey = getTodayDateKey();
+      const seenDate = window.localStorage?.getItem("pps_bday_popup_seen_date");
+      if (seenDate !== todayKey) {
+        setBirthdayPopupOpen(true);
+      }
+    } catch {
+      setBirthdayPopupOpen(true);
+    }
+  }, [isOpen, isAuthenticated, todayBirthdayMembers.length, currentAdmin]);
+
+  function handleDismissBirthdayPopup() {
+    try {
+      window.localStorage?.setItem("pps_bday_popup_seen_date", getTodayDateKey());
+    } catch {
+      // ignore storage errors
+    }
+    setBirthdayPopupOpen(false);
+  }
+
+  function handleCopyBirthdayGreeting(member, info) {
+    const text = buildBirthdayDiscordMessage(member, info);
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      navigator.clipboard.writeText(text);
+      onShowToast(`Ucapan ulang tahun untuk ${member.fullName} berhasil disalin!`, "success");
+    }
+  }
 
   useEffect(() => {
     if (isOpen && isAuthenticated) {
@@ -997,34 +1053,6 @@ export default function AdminModal({
     });
   }
 
-  // Handler: Export Event Registrations to Excel
-  async function handleExportEventExcel() {
-    const listToExport =
-      selectedEventFilter === "all"
-        ? eventRegistrations
-        : eventRegistrations.filter(
-            (r) =>
-              r.eventId === selectedEventFilter ||
-              (!r.eventId && selectedEventFilter === "evt-pizzarena-civilian")
-          );
-
-    if (listToExport.length === 0) {
-      onShowToast("Belum ada data pendaftar event untuk diunduh.", "warning");
-      return;
-    }
-    const currentEvt = eventsList.find((e) => e.id === selectedEventFilter);
-    const success = await exportEventRegistrationsToExcel(
-      listToExport,
-      currentEvt?.title || "Semua_Event"
-    );
-    if (success) {
-      onShowToast(
-        `File Excel ${listToExport.length} Pendaftar Event berhasil diunduh.`,
-        "success"
-      );
-    }
-  }
-
   // Handler: Toggle Status Bansos Warga (Belum Diambil <-> Sudah Diambil)
   async function handleToggleBansos(claim) {
     try {
@@ -1064,42 +1092,6 @@ export default function AdminModal({
         }
       },
     });
-  }
-
-  // Handler: Export Bansos to Excel
-  async function handleExportBansosExcel() {
-    let list = bansosClaims;
-    if (bansosStatusFilter === 'unclaimed') {
-      list = list.filter((c) => !c.claimed);
-    } else if (bansosStatusFilter === 'claimed') {
-      list = list.filter((c) => c.claimed);
-    }
-
-    if (bansosSearchQuery.trim()) {
-      const q = bansosSearchQuery.trim().toLowerCase();
-      list = list.filter(
-        (c) =>
-          (c.fullName && c.fullName.toLowerCase().includes(q)) ||
-          (c.citizenId && c.citizenId.toLowerCase().includes(q)) ||
-          (c.claimCode && c.claimCode.toLowerCase().includes(q))
-      );
-    }
-
-    if (selectedBansosProgramFilter !== "ALL") {
-      list = list.filter((c) => c.programId === selectedBansosProgramFilter);
-    }
-
-    if (list.length === 0) {
-      onShowToast('Tidak ada data bansos untuk diunduh.', 'warning');
-      return;
-    }
-
-    const ok = await exportBansosToExcel(list);
-    if (ok) {
-      onShowToast(`Data ${list.length} penerima Bansos berhasil diekspor ke Excel.`, 'success');
-    } else {
-      onShowToast('Gagal mengunduh file Excel Bansos.', 'error');
-    }
   }
 
   // =========================================================================
@@ -1264,24 +1256,6 @@ export default function AdminModal({
         }
       },
     });
-  }
-
-  async function handleExportKasExcel() {
-    try {
-      if (kasTransactions.length === 0) {
-        onShowToast("Belum ada data transaksi kas untuk diekspor.", "warning");
-        return;
-      }
-      const ok = await exportKasLedgerToExcel(kasTransactions, kasSummary);
-      if (ok) {
-        onShowToast(`Buku kas (${kasTransactions.length} transaksi) berhasil diekspor ke Excel.`, "success");
-      } else {
-        onShowToast("Gagal mengekspor buku kas ke Excel.", "error");
-      }
-    } catch (err) {
-      console.error("Gagal ekspor kas ke Excel:", err);
-      onShowToast("Gagal ekspor ke Excel.", "error");
-    }
   }
 
   // =========================================================================
@@ -1803,19 +1777,6 @@ export default function AdminModal({
     });
   }
 
-  async function handleExportExcel() {
-    if (membersList.length === 0) {
-      onShowToast("Tidak ada data anggota untuk diexport.", "error");
-      return;
-    }
-    const ok = await exportMembersToExcel(membersList);
-    if (ok) {
-      onShowToast("File Excel data anggota berhasil diunduh!", "success");
-    } else {
-      onShowToast("Gagal mengekspor data Excel.", "error");
-    }
-  }
-
   async function handleExportZip() {
     if (membersList.length === 0) {
       onShowToast("Tidak ada data anggota untuk dibackup.", "error");
@@ -1864,7 +1825,9 @@ export default function AdminModal({
       member,
       fullName: member.fullName || "",
       icNumber: member.icNumber || "",
+      dob: member.dob || "",
       phone: member.phone || "",
+      discordTag: member.discordTag || "",
       statusJob: member.statusJob || "",
       statusGang: member.statusGang || "",
       profilePhoto: member.profilePhoto || "",
@@ -1908,15 +1871,18 @@ export default function AdminModal({
             ""
           ).toUpperCase();
 
-          if (detectedName || detectedCid) {
+          const detectedDob = String(fields.dob || "").trim();
+
+          if (detectedName || detectedCid || detectedDob) {
             setEditMemberModal((prev) => ({
               ...prev,
               fullName: detectedName || prev.fullName,
               icNumber: detectedCid || prev.icNumber,
+              dob: detectedDob || prev.dob,
             }));
-            setEditKtpOcrResult({ name: detectedName, cid: detectedCid });
+            setEditKtpOcrResult({ name: detectedName, cid: detectedCid, dob: detectedDob });
             onShowToast(
-              `KTP berhasil dipindai AI OCR! ${detectedName ? `Nama: ${detectedName}` : ""} ${detectedCid ? `• CID: ${detectedCid}` : ""}`,
+              `KTP berhasil dipindai AI OCR! ${detectedName ? `Nama: ${detectedName}` : ""} ${detectedCid ? `• CID: ${detectedCid}` : ""} ${detectedDob ? `• DOB: ${detectedDob}` : ""}`,
               "success"
             );
           } else {
@@ -1955,7 +1921,9 @@ export default function AdminModal({
       const payload = {
         fullName: cleanName,
         icNumber: cleanCid,
+        dob: (editMemberModal.dob || "").trim(),
         phone: cleanPhone,
+        discordTag: (editMemberModal.discordTag || "").trim(),
         statusJob: (editMemberModal.statusJob || "").trim(),
         statusGang: (editMemberModal.statusGang || "").trim(),
         profilePhoto: editMemberModal.profilePhoto,
@@ -1977,7 +1945,9 @@ export default function AdminModal({
         member: null,
         fullName: "",
         icNumber: "",
+        dob: "",
         phone: "",
+        discordTag: "",
         statusJob: "",
         statusGang: "",
         profilePhoto: "",
@@ -2079,19 +2049,6 @@ export default function AdminModal({
         }
       },
     });
-  }
-
-  async function handleExportDismissedExcel() {
-    if (dismissedMembersList.length === 0) {
-      onShowToast("Belum ada riwayat anggota yang dikeluarkan untuk diexport.", "error");
-      return;
-    }
-    const ok = await exportDismissedMembersToExcel(dismissedMembersList);
-    if (ok) {
-      onShowToast("File Excel riwayat anggota dikeluarkan berhasil diunduh!", "success");
-    } else {
-      onShowToast("Gagal mengekspor riwayat ke Excel.", "error");
-    }
   }
 
   // =========================================================================
@@ -2231,22 +2188,6 @@ export default function AdminModal({
         }
       },
     });
-  }
-
-  async function handleExportExternalJasraExcel() {
-    if (!externalJasraList || externalJasraList.length === 0) {
-      onShowToast("Tidak ada data penerima Jasra luar untuk diunduh.", "warning");
-      return;
-    }
-    try {
-      const ok = await exportExternalJasraToExcel(externalJasraList);
-      if (ok) {
-        onShowToast("File Excel penerima Jasra luar anggota berhasil diunduh!", "success");
-      }
-    } catch (err) {
-      console.error(err);
-      onShowToast("Gagal mengekspor data Excel.", "error");
-    }
   }
 
   async function handleUpdateSubmissionStatus(id, newStatus) {
@@ -3192,6 +3133,7 @@ export default function AdminModal({
   async function handleSaveDiscordWebhook() {
     const cleanUrl = (discordWebhookConfig.webhookUrl || "").trim();
     const cleanKasUrl = (discordWebhookConfig.kasWebhookUrl || "").trim();
+    const cleanBirthdayUrl = (discordWebhookConfig.birthdayWebhookUrl || "").trim();
     if (cleanUrl && !isValidDiscordWebhookUrl(cleanUrl)) {
       onShowToast("Format URL Webhook Utama tidak valid! Harus diawali https://discord.com/api/webhooks/...", "error");
       return;
@@ -3200,21 +3142,26 @@ export default function AdminModal({
       onShowToast("Format URL Webhook Keuangan tidak valid! Harus diawali https://discord.com/api/webhooks/...", "error");
       return;
     }
+    if (cleanBirthdayUrl && !isValidDiscordWebhookUrl(cleanBirthdayUrl)) {
+      onShowToast("Format URL Webhook Ulang Tahun tidak valid! Harus diawali https://discord.com/api/webhooks/...", "error");
+      return;
+    }
     setIsSavingWebhook(true);
     try {
       const saved = await updateDiscordWebhookConfig({
         ...discordWebhookConfig,
         webhookUrl: cleanUrl,
         kasWebhookUrl: cleanKasUrl,
+        birthdayWebhookUrl: cleanBirthdayUrl,
       });
       setDiscordWebhookConfig(saved);
       recordActivity(
         "KEAMANAN",
         "Simpan Konfigurasi Webhook Discord",
-        `Utama: ${cleanUrl ? "Aktif" : "Kosong"} • Keuangan: ${cleanKasUrl ? "Aktif" : "Ikut Utama"}`
+        `Utama: ${cleanUrl ? "Aktif" : "Kosong"} • Keuangan: ${cleanKasUrl ? "Aktif" : "Ikut Utama"} • Ultah: ${cleanBirthdayUrl ? "Aktif" : "Ikut Utama"}`
       );
       onShowToast(
-        cleanUrl || cleanKasUrl
+        cleanUrl || cleanKasUrl || cleanBirthdayUrl
           ? "Pengaturan Discord Webhook berhasil disimpan ke Cloud!"
           : "URL Discord Webhook dikosongkan (notifikasi nonaktif).",
         "success"
@@ -3227,11 +3174,13 @@ export default function AdminModal({
     }
   }
 
-  // Handle Test Discord Webhook Notification (supports main or kas webhook)
+  // Handle Test Discord Webhook Notification (supports main, kas, or birthday webhook)
   async function handleTestDiscordWebhook(target = "main") {
     const cleanUrl =
       target === "kas"
         ? (discordWebhookConfig.kasWebhookUrl || discordWebhookConfig.webhookUrl || "").trim()
+        : target === "birthday"
+        ? (discordWebhookConfig.birthdayWebhookUrl || discordWebhookConfig.webhookUrl || "").trim()
         : (discordWebhookConfig.webhookUrl || "").trim();
     if (!isValidDiscordWebhookUrl(cleanUrl)) {
       onShowToast("Masukkan URL Discord Webhook yang valid terlebih dahulu!", "error");
@@ -3239,11 +3188,17 @@ export default function AdminModal({
     }
     setIsTestingWebhook(true);
     try {
-      const res = await sendDiscordNotification("TEST", { isKasTest: target === "kas" }, cleanUrl);
+      const res = await sendDiscordNotification(
+        "TEST",
+        { isKasTest: target === "kas", isBirthdayTest: target === "birthday" },
+        cleanUrl
+      );
       if (res.ok) {
         onShowToast(
           target === "kas"
             ? "Pesan tes berhasil terkirim ke channel Discord Keuangan!"
+            : target === "birthday"
+            ? "Pesan tes berhasil terkirim ke channel Discord Ulang Tahun!"
             : "Pesan tes berhasil terkirim ke channel Discord pengurus!",
           "success"
         );
@@ -4094,6 +4049,7 @@ export default function AdminModal({
       const q = memberSearchQuery.toLowerCase();
       const name = (m.fullName || "").toLowerCase();
       const ic = (m.icNumber || "").toLowerCase();
+      const dob = (m.dob || "").toLowerCase();
       const phone = (m.phone || "").toLowerCase();
       const discord = (m.discordTag || "").toLowerCase();
       const job = (m.statusJob || "").toLowerCase();
@@ -4101,6 +4057,7 @@ export default function AdminModal({
       if (
         !name.includes(q) &&
         !ic.includes(q) &&
+        !dob.includes(q) &&
         !phone.includes(q) &&
         !discord.includes(q) &&
         !job.includes(q) &&
@@ -4946,6 +4903,7 @@ export default function AdminModal({
                       setActiveTab={handleSelectTab}
                       setKasMemberStatusFilter={setKasMemberStatusFilter}
                       setIsKasExpenseModalOpen={setIsKasExpenseModalOpen}
+                      onShowToast={onShowToast}
                     />
                   )}
 
@@ -6573,25 +6531,14 @@ export default function AdminModal({
                       </div>
                     </div>
 
-                    {/* Export & Maintenance Actions: Excel, ZIP, Duplikat, Bersihkan HUD */}
+                    {/* Export & Maintenance Actions: ZIP, Duplikat, Bersihkan HUD */}
                     <div className="grid grid-cols-2 sm:flex sm:items-center sm:flex-wrap gap-2 w-full md:w-auto">
-                      <button
-                        type="button"
-                        onClick={handleExportExcel}
-                        disabled={membersList.length === 0}
-                        className="btn py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-heading font-black border border-emerald-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-50 transition-all cursor-pointer"
-                        title="Download seluruh data anggota dalam format Excel (.xlsx)"
-                      >
-                        <FileSpreadsheet size={15} className="shrink-0" />
-                        <span className="truncate">Unduh Excel</span>
-                      </button>
-
                       <button
                         type="button"
                         onClick={handleExportZip}
                         disabled={isExportingZip || membersList.length === 0}
-                        className="btn py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] sm:text-xs font-heading font-black border border-red-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-50 transition-all cursor-pointer"
-                        title="Download arsip ZIP lengkap (Excel + seluruh folder Foto Profil & Foto KTP)"
+                        className="btn py-2.5 sm:py-2 px-3 sm:px-3.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] sm:text-xs font-heading font-black uppercase tracking-wide border border-red-500/80 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 disabled:opacity-50 cursor-pointer"
+                        title="Download arsip ZIP lengkap (Data Anggota + seluruh folder Foto Profil & Foto KTP)"
                       >
                         <Archive size={15} className="shrink-0" />
                         <span className="truncate">{isExportingZip ? "Membuat ZIP..." : "Backup ZIP (+ Foto)"}</span>
@@ -6601,7 +6548,7 @@ export default function AdminModal({
                         type="button"
                         onClick={handleAuditAndCleanDuplicates}
                         disabled={isCleaningDuplicates || membersList.length === 0}
-                        className="btn py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] sm:text-xs font-heading font-black border border-amber-600/70 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-50 transition-all cursor-pointer"
+                        className="btn py-2.5 sm:py-2 px-3 sm:px-3.5 rounded-xl bg-[#FACC15] hover:bg-yellow-400 text-slate-950 text-[11px] sm:text-xs font-heading font-black uppercase tracking-wide border border-amber-500/70 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 disabled:opacity-50 cursor-pointer"
                         title="Audit database dan hapus data anggota duplikat secara otomatis"
                       >
                         <ShieldAlert size={15} className="text-slate-950 shrink-0" />
@@ -6612,7 +6559,7 @@ export default function AdminModal({
                         type="button"
                         onClick={handlePurgeApprovedHudPhotos}
                         disabled={isPurgingHudPhotos || approvedHudPhotosCount === 0}
-                        className="btn py-2.5 sm:py-2 px-2.5 sm:px-3.5 bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-[11px] sm:text-xs font-heading font-black border border-black/30 dark:border-white/15 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-50 transition-all cursor-pointer"
+                        className="btn py-2.5 sm:py-2 px-3 sm:px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-[11px] sm:text-xs font-heading font-black uppercase tracking-wide border border-black/25 dark:border-white/15 shadow-xs flex items-center justify-center gap-1.5 sm:gap-2 disabled:opacity-50 cursor-pointer col-span-2 sm:col-span-1"
                         title="Hapus screenshot Status HUD milik anggota yang sudah disetujui agar database lebih ringan (Foto Profil & KTP tetap aman)"
                       >
                         <Trash2 size={14} className="shrink-0" />
@@ -6792,7 +6739,7 @@ export default function AdminModal({
                         <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                         <input
                           type="text"
-                          placeholder="Cari nama IC, No KTP, No HP, Job, atau Afiliasi..."
+                          placeholder="Cari nama IC, No KTP, DOB, Discord, No HP, Job, atau Afiliasi..."
                           value={memberSearchQuery}
                           onChange={(e) => setMemberSearchQuery(e.target.value)}
                           className="input-field w-full pl-9 pr-8 text-xs bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10"
@@ -7011,9 +6958,20 @@ export default function AdminModal({
                                       DITOLAK
                                     </span>
                                   ) : (
-                                    <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-400 shrink-0">
-                                      RESMI
-                                    </span>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {getMemberBirthdayStatus(member.dob)?.isToday && (
+                                        <span
+                                          className="inline-flex items-center gap-1 text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-[#FACC15] text-slate-950 border border-amber-500/80"
+                                          title="Anggota ini berulang tahun hari ini!"
+                                        >
+                                          <Cake size={10} className="text-[#DC2626]" />
+                                          <span>ULTAH</span>
+                                        </span>
+                                      )}
+                                      <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-400">
+                                        RESMI
+                                      </span>
+                                    </div>
                                   )}
                                 </div>
                                 <span className="text-[10px] font-mono text-slate-500 block truncate">
@@ -7034,6 +6992,18 @@ export default function AdminModal({
                                 <span className="text-[9px] text-slate-400 font-sans font-bold block">NO TLP / WA:</span>
                                 <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px]" title={member.phone}>
                                   {member.phone || "-"}
+                                </span>
+                              </div>
+                              <div className="pt-1.5 border-t border-black/5 dark:border-white/5">
+                                <span className="text-[9px] text-slate-400 font-sans font-bold block">DATE OF BIRTH (DOB):</span>
+                                <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px] font-bold" title={member.dob || "-"}>
+                                  {member.dob || "-"}
+                                </span>
+                              </div>
+                              <div className="pt-1.5 border-t border-black/5 dark:border-white/5">
+                                <span className="text-[9px] text-slate-400 font-sans font-bold block">DISCORD (OOC):</span>
+                                <span className="text-indigo-700 dark:text-indigo-300 truncate block text-[11px] font-bold" title={member.discordTag || "-"}>
+                                  {member.discordTag || "-"}
                                 </span>
                               </div>
                               {(member.statusJob || member.statusGang) && (
@@ -7382,11 +7352,15 @@ export default function AdminModal({
                                   <span className="text-[9px] text-slate-400 font-sans font-bold block">NO TLP / WA:</span>
                                   <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px]">{member.phone || "-"}</span>
                                 </div>
-                                <div>
+                                <div className="col-span-2 pt-1.5 border-t border-black/5 dark:border-white/5">
+                                  <span className="text-[9px] text-slate-400 font-sans font-bold block">DATE OF BIRTH (DOB):</span>
+                                  <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px] font-bold">{member.dob || "-"}</span>
+                                </div>
+                                <div className="pt-1.5 border-t border-black/5 dark:border-white/5">
                                   <span className="text-[9px] text-slate-400 font-sans font-bold block">DISCORD:</span>
                                   <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px]">{member.discordTag || "-"}</span>
                                 </div>
-                                <div>
+                                <div className="pt-1.5 border-t border-black/5 dark:border-white/5">
                                   <span className="text-[9px] text-slate-400 font-sans font-bold block">PEKERJAAN / GANG:</span>
                                   <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px]" title={`${member.statusJob || "-"} / ${member.statusGang || "-"}`}>
                                     {member.statusJob || "-"}
@@ -7516,17 +7490,6 @@ export default function AdminModal({
                           <span className="text-xs font-mono font-bold text-slate-600 dark:text-slate-400">
                             Menampilkan <span className="text-rose-600 dark:text-rose-400">{filteredDismissedMembers.length}</span> dari {dismissedMembersList.length} arsip
                           </span>
-
-                          <button
-                            type="button"
-                            onClick={handleExportDismissedExcel}
-                            disabled={dismissedMembersList.length === 0}
-                            className="btn py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-heading font-black border border-emerald-500/80 shadow-xs flex items-center gap-1.5 active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-50 transition-all cursor-pointer shrink-0"
-                            title="Unduh rekap riwayat pengeluaran dalam format Excel (.xlsx)"
-                          >
-                            <FileSpreadsheet size={14} />
-                            <span>Unduh Excel Riwayat</span>
-                          </button>
                         </div>
                       </div>
 
@@ -7996,7 +7959,6 @@ export default function AdminModal({
                   setIsKasExpenseModalOpen={setIsKasExpenseModalOpen}
                   setIsKasTransferModalOpen={setIsKasTransferModalOpen}
                   setIsKasCopyModalOpen={setIsKasCopyModalOpen}
-                  handleExportKasExcel={handleExportKasExcel}
                   handleOpenEditKasTx={handleOpenEditKasTx}
                   handleDeleteKasTx={handleDeleteKasTx}
                 />
@@ -8327,17 +8289,6 @@ export default function AdminModal({
                               </option>
                             ))}
                           </select>
-
-                          <button
-                            type="button"
-                            onClick={handleExportEventExcel}
-                            disabled={filteredEvents.length === 0}
-                            className="btn py-2 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-heading font-black border border-emerald-500/80 shadow-xs flex items-center gap-2 active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-50 transition-all cursor-pointer"
-                            title="Download rekap pendaftar event dalam format Excel"
-                          >
-                            <FileSpreadsheet size={15} />
-                            <span>Unduh Excel</span>
-                          </button>
                         </div>
                       </div>
 
@@ -11080,18 +11031,53 @@ export default function AdminModal({
                 </div>
               </div>
 
-              {/* No Telepon / WA */}
+              {/* No Telepon / WA & Date of Birth (DOB) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-heading font-black uppercase text-slate-700 dark:text-slate-300 mb-1">
+                    Nomor Telepon / WA (IC)
+                  </label>
+                  <div className="relative">
+                    <Phone size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={editMemberModal.phone}
+                      onChange={(e) => setEditMemberModal((prev) => ({ ...prev, phone: e.target.value }))}
+                      placeholder="Contoh: 88919658"
+                      className="input-field w-full pl-9 pr-3 py-2 text-xs font-mono bg-white dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 rounded-lg shadow-xs"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-heading font-black uppercase text-slate-700 dark:text-slate-300 mb-1">
+                    Date of Birth (DOB)
+                  </label>
+                  <div className="relative">
+                    <Calendar size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={editMemberModal.dob || ""}
+                      onChange={(e) => setEditMemberModal((prev) => ({ ...prev, dob: e.target.value }))}
+                      placeholder="Contoh: 1998-08-17"
+                      className="input-field w-full pl-9 pr-3 py-2 text-xs font-mono font-bold bg-white dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 rounded-lg shadow-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Nama / ID Akun Discord (OOC) */}
               <div>
                 <label className="block text-xs font-heading font-black uppercase text-slate-700 dark:text-slate-300 mb-1">
-                  Nomor Telepon / WA (IC)
+                  Nama / ID Akun Discord (OOC)
                 </label>
                 <div className="relative">
-                  <Phone size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  <MessageSquare size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   <input
                     type="text"
-                    value={editMemberModal.phone}
-                    onChange={(e) => setEditMemberModal((prev) => ({ ...prev, phone: e.target.value }))}
-                    placeholder="Contoh: 88919658"
+                    value={editMemberModal.discordTag || ""}
+                    onChange={(e) => setEditMemberModal((prev) => ({ ...prev, discordTag: e.target.value }))}
+                    placeholder="Contoh: nama_discord atau username#1234"
                     className="input-field w-full pl-9 pr-3 py-2 text-xs font-mono bg-white dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 rounded-lg shadow-xs"
                   />
                 </div>
@@ -11526,6 +11512,108 @@ export default function AdminModal({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Pop-up Pengingat Ulang Tahun Anggota (otomatis 1x per hari saat ada anggota yang ultah hari ini) */}
+      {birthdayPopupOpen && todayBirthdayMembers.length > 0 && (
+        <div
+          className="fixed inset-0 z-[130] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn"
+          role="dialog"
+          aria-modal="true"
+          onClick={handleDismissBirthdayPopup}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-[#FFFDF9] dark:bg-[#12141D] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#FACC15] text-[#111827] px-4 sm:px-5 py-3.5 border-b border-black/15 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-white border border-black/15 flex items-center justify-center shrink-0">
+                  <Cake size={18} className="text-[#DC2626]" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-mono font-black uppercase tracking-wider text-black/70 block">
+                    PENGINGAT PENGURUS PPS
+                  </span>
+                  <h4 className="font-heading font-black text-sm sm:text-base uppercase truncate">
+                    Ulang Tahun Anggota Hari Ini ({todayBirthdayMembers.length})
+                  </h4>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleDismissBirthdayPopup}
+                aria-label="Tutup pengingat ulang tahun"
+                className="w-8 h-8 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white border border-red-500/80 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Ada {todayBirthdayMembers.length} anggota resmi LSM PPS yang berulang tahun hari ini. Salin ucapan di bawah untuk langsung dibagikan ke Discord.
+              </p>
+
+              <div className="space-y-2.5">
+                {todayBirthdayMembers.map(({ member, info }) => (
+                  <div
+                    key={member.id}
+                    className="p-3 rounded-xl bg-amber-50/80 dark:bg-[#191D28] border border-amber-400/60 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full overflow-hidden border border-amber-500/80 bg-[#FACC15] flex items-center justify-center shrink-0">
+                        {member.profilePhoto ? (
+                          <img
+                            src={member.profilePhoto}
+                            alt={member.fullName}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span className="font-heading font-black text-sm text-slate-950">
+                            {(member.fullName || "W").slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-heading font-black text-sm text-slate-950 dark:text-white truncate">
+                          {member.fullName}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
+                          {info.birthdayDateLabel}
+                          {info.turningAge ? ` • Ke-${info.turningAge}` : ""}
+                          {member.discordTag ? ` • ${member.discordTag}` : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopyBirthdayGreeting(member, info)}
+                      className="btn py-2 px-3 rounded-xl bg-[#FACC15] hover:bg-yellow-400 text-slate-950 text-xs font-heading font-black border border-amber-500/80 shadow-xs flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      <Copy size={13} />
+                      <span>Salin Ucapan</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="px-4 sm:px-5 py-3 bg-[#FAF8F3] dark:bg-[#0D1018] border-t border-black/10 dark:border-white/10 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                Pop-up ini hanya muncul 1x hari ini.
+              </span>
+              <button
+                type="button"
+                onClick={handleDismissBirthdayPopup}
+                className="btn py-2 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white/10 dark:hover:bg-white/15 text-white text-xs font-heading font-black border border-black/20 dark:border-white/15 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         </div>
       )}

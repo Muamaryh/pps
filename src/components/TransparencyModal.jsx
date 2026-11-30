@@ -23,7 +23,6 @@ import {
   DollarSign,
   Utensils,
   ChevronRight,
-  FileSpreadsheet,
   AlertCircle,
   Users,
 } from "lucide-react";
@@ -39,7 +38,6 @@ import {
   getBatchDistributions,
   computeBatchMetrics,
   buildJasraBatchSelectOptions,
-  exportJasraDistributionsToExcel,
 } from "../services/jasraService";
 import BrutalistSelect from "./BrutalistSelect";
 import JasraBatchValidityBadge from "./JasraBatchValidityBadge";
@@ -50,7 +48,6 @@ import {
 import {
   subscribeBansosClaimsCloud,
   subscribeBansosProgramsCloud,
-  exportBansosToExcel,
 } from "../services/bansosService";
 
 export default function TransparencyModal({
