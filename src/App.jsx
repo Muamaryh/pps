@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { flushSync } from "react-dom";
-import { loadCloudData, defaultData, mergeWithDefaults, sanitizeSandyShores } from "./services/firebase";
+import {
+  loadCloudData,
+  loadFullGalleryCloud,
+  loadFullOrgCloud,
+  defaultData,
+  mergeWithDefaults,
+  sanitizeSandyShores,
+} from "./services/firebase";
 import Navbar from "./components/Navbar";
 import Hero from "./components/Hero";
 import About from "./components/About";
@@ -93,6 +100,10 @@ export default function App() {
     return "visible";
   });
   const [isCloudSyncing, setIsCloudSyncing] = useState(true);
+  const [isLoadingFullGallery, setIsLoadingFullGallery] = useState(false);
+  const [isLoadingFullOrg, setIsLoadingFullOrg] = useState(false);
+  const fullGalleryLoadingRef = useRef(false);
+  const fullOrgLoadingRef = useRef(false);
   const [deferredReady, setDeferredReady] = useState(() => {
     if (typeof window === "undefined") return false;
     const p = window.location.pathname.toLowerCase();
@@ -265,11 +276,30 @@ export default function App() {
     });
   }
 
-  // Load Firestore Cloud Data on Mount (non-blocking: Hero renders instantly from defaults/cache)
+  // Load Firestore Cloud Data on Mount (Homepage lazy-loads only preview chunks; full chunks load on-demand)
   useEffect(() => {
     async function fetchData() {
       try {
-        const cloud = await loadCloudData();
+        const path = typeof window !== "undefined" ? window.location.pathname.toLowerCase() : "";
+        const hash = typeof window !== "undefined" ? window.location.hash.toLowerCase() : "";
+        const isInitialAdmin = path.includes("/admin") || hash.includes("admin");
+        const isInitialGallery =
+          path.includes("/dokumentasi") ||
+          path.includes("/galeri") ||
+          path.includes("/gallery") ||
+          hash.includes("dokumentasi") ||
+          hash.includes("galeri") ||
+          hash.includes("gallery");
+        const isInitialStructure =
+          path.includes("/struktur") ||
+          path.includes("/structure") ||
+          hash.includes("struktur") ||
+          hash.includes("structure");
+
+        const cloud = await loadCloudData({
+          orgPreviewChunks: isInitialAdmin || isInitialStructure ? null : 2,
+          galleryPreviewChunks: isInitialAdmin || isInitialGallery ? null : 3,
+        });
         setData(cloud);
       } catch (err) {
         console.warn("Using fallback data due to:", err);
@@ -540,6 +570,62 @@ export default function App() {
   });
 
   const [isPermitModalOpen, setIsPermitModalOpen] = useState(false);
+
+  // Lazy-load full gallery chunks on-demand when visiting /dokumentasi or opening /admin
+  useEffect(() => {
+    const needsFullGallery = currentPage === "gallery" || adminModalOpen;
+    if (!needsFullGallery || isCloudSyncing || data?._galleryComplete !== false) return;
+    if (fullGalleryLoadingRef.current) return;
+
+    fullGalleryLoadingRef.current = true;
+    setIsLoadingFullGallery(true);
+    loadFullGalleryCloud()
+      .then((res) => {
+        if (res && Array.isArray(res.items)) {
+          setData((prev) => ({
+            ...prev,
+            gallery: res.items,
+            _galleryTotalCount: res.totalCount,
+            _galleryComplete: true,
+          }));
+        }
+      })
+      .catch((err) => {
+        console.warn("Notice lazy-loading full gallery:", err);
+      })
+      .finally(() => {
+        fullGalleryLoadingRef.current = false;
+        setIsLoadingFullGallery(false);
+      });
+  }, [currentPage, adminModalOpen, isCloudSyncing, data?._galleryComplete]);
+
+  // Lazy-load full org chunks on-demand when visiting /struktur or opening /admin
+  useEffect(() => {
+    const needsFullOrg = currentPage === "structure" || adminModalOpen;
+    if (!needsFullOrg || isCloudSyncing || data?._orgComplete !== false) return;
+    if (fullOrgLoadingRef.current) return;
+
+    fullOrgLoadingRef.current = true;
+    setIsLoadingFullOrg(true);
+    loadFullOrgCloud()
+      .then((res) => {
+        if (res && Array.isArray(res.items)) {
+          setData((prev) => ({
+            ...prev,
+            org: res.items,
+            _orgTotalCount: res.totalCount,
+            _orgComplete: true,
+          }));
+        }
+      })
+      .catch((err) => {
+        console.warn("Notice lazy-loading full org:", err);
+      })
+      .finally(() => {
+        fullOrgLoadingRef.current = false;
+        setIsLoadingFullOrg(false);
+      });
+  }, [currentPage, adminModalOpen, isCloudSyncing, data?._orgComplete]);
 
   useEffect(() => {
     function checkRoutes() {
@@ -1188,6 +1274,20 @@ export default function App() {
     return list.slice(0, 5);
   }, [data?.org]);
 
+  const totalOrgCount =
+    typeof data?._orgTotalCount === "number" && data._orgTotalCount > 0
+      ? data._orgTotalCount
+      : Array.isArray(data?.org)
+      ? data.org.length
+      : 0;
+
+  const totalGalleryCount =
+    typeof data?._galleryTotalCount === "number" && data._galleryTotalCount > 0
+      ? data._galleryTotalCount
+      : Array.isArray(data?.gallery)
+      ? data.gallery.length
+      : 0;
+
   // Extract Discord and Register URLs from data / navLinks if customized
   let discordUrl = data?.discordUrl || "https://discord.gg/gb7ajBMduF";
   let discordVisitorUrl = data?.discordVisitorUrl || "https://discord.gg/gb7ajBMduF";
@@ -1269,6 +1369,7 @@ export default function App() {
           <Suspense fallback={<PizzaLoader />}>
             <GalleryPage
               gallery={data.gallery}
+              isLoadingMore={isLoadingFullGallery}
               onOpenLightbox={handleOpenLightbox}
               onNavigateHome={handleNavigateToHome}
               onOpenServicePortal={handleOpenServicePortal}
@@ -1278,6 +1379,7 @@ export default function App() {
           <Suspense fallback={<PizzaLoader />}>
             <StructurePage
               org={data.org}
+              isLoadingMore={isLoadingFullOrg}
               tierTitles={data?.orgTierTitles}
               onOpenLightbox={handleOpenLightbox}
               onNavigateHome={handleNavigateToHome}
@@ -1299,8 +1401,8 @@ export default function App() {
               liveStats={{
                 approvedMembers: approvedMembersCount,
                 activeJasra: activeJasraCount,
-                orgCount: Array.isArray(data?.org) ? data.org.length : 0,
-                galleryCount: Array.isArray(data?.gallery) ? data.gallery.length : 0,
+                orgCount: totalOrgCount,
+                galleryCount: totalGalleryCount,
               }}
             />
 
@@ -1403,14 +1505,14 @@ export default function App() {
                               )}
                             </div>
                           ))}
-                          {Array.isArray(data?.org) && data.org.length > topOrgPreviews.length && (
+                          {totalOrgCount > topOrgPreviews.length && (
                             <div className="w-10 h-10 rounded-full border-2 border-white dark:border-[#121622] bg-[#FACC15] text-slate-950 flex items-center justify-center text-[11px] font-mono font-black shadow-sm shrink-0">
-                              +{data.org.length - topOrgPreviews.length}
+                              +{totalOrgCount - topOrgPreviews.length}
                             </div>
                           )}
                         </div>
                         <span className="text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300">
-                          {Array.isArray(data?.org) ? data.org.length : 0} Pengurus Aktif
+                          {totalOrgCount} Pengurus Aktif
                         </span>
                       </div>
                     )}
@@ -1638,11 +1740,19 @@ export default function App() {
             isOpen={adminModalOpen}
             onClose={handleCloseAdminModal}
             initialData={data}
-            isCloudLoading={isCloudSyncing}
+            isCloudLoading={isCloudSyncing || isLoadingFullGallery || isLoadingFullOrg}
             eventsList={eventsList}
             bansosPrograms={bansosPrograms}
             doorprizeTickets={doorprizeTickets}
-            onDataSaved={(newData) => setData(newData)}
+            onDataSaved={(newData) =>
+              setData({
+                ...newData,
+                _orgComplete: true,
+                _galleryComplete: true,
+                _orgTotalCount: Array.isArray(newData?.org) ? newData.org.length : 0,
+                _galleryTotalCount: Array.isArray(newData?.gallery) ? newData.gallery.length : 0,
+              })
+            }
             onShowToast={showToast}
             onOpenTransparency={handleOpenTransparency}
           />

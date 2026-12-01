@@ -15,11 +15,13 @@ import {
   FileText,
   Newspaper,
   MapPin,
+  Loader2,
 } from "lucide-react";
 import GalleryCard, { parseDateScore, getPhotos } from "./GalleryCard";
 
 export default function GalleryPage({
   gallery = [],
+  isLoadingMore = false,
   onOpenLightbox,
   onNavigateHome,
   onOpenServicePortal,
@@ -399,6 +401,13 @@ export default function GalleryPage({
       </div>
 
       {/* 4. Gallery Grid */}
+      {isLoadingMore && (
+        <div className="mb-5 px-4 py-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300/70 dark:border-amber-700/50 flex items-center gap-2.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+          <Loader2 size={15} className="animate-spin text-[#DC2626] dark:text-[#FACC15] shrink-0" />
+          <span>Memuat seluruh arsip dokumentasi kegiatan dari server...</span>
+        </div>
+      )}
+
       {visibleItems.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
           {visibleItems.map((item, idx) => {

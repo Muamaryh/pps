@@ -41,6 +41,26 @@ export const ADMIN_TAB_LABELS = {
   security: "Keamanan",
 };
 
+// Tab operasional bersama yang dapat diakses seluruh divisi pengurus
+export const SHARED_ADMIN_TABS = [
+  "overview",
+  "identity",
+  "hero",
+  "about",
+  "org",
+  "gallery",
+  "submissions",
+  "jasra_panel",
+  "doorprize_db",
+  "event_db",
+  "bansos_db",
+  "security",
+];
+
+// Tab khusus yang dikunci hanya untuk divisi terkait (+ Master)
+export const KORLAP_HUMAS_EXCLUSIVE_TABS = ["member_registrations", "members_db"];
+export const BENDAHARA_EXCLUSIVE_TABS = ["member_kas", "kas_db"];
+
 export const ADMIN_ACCESS_ROLES = {
   master: {
     id: "master",
@@ -55,57 +75,46 @@ export const ADMIN_ACCESS_ROLES = {
     id: "sekretaris",
     label: "Sekretaris",
     shortLabel: "Sekretaris",
-    description: "Konten portal, kepengurusan, kotak masuk, undian senam, event, dan bansos warga.",
+    description: "Akses seluruh tab umum portal & operasional (kecuali tab khusus Korlap/Humas dan Bendahara).",
     badgeClass:
       "bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border-amber-400/70 dark:border-amber-600/60",
-    allowedTabs: [
-      "overview",
-      "identity",
-      "hero",
-      "about",
-      "org",
-      "submissions",
-      "doorprize_db",
-      "event_db",
-      "bansos_db",
-      "security",
-    ],
+    allowedTabs: [...SHARED_ADMIN_TABS],
   },
   media: {
     id: "media",
     label: "Media",
     shortLabel: "Media",
-    description: "Mengelola galeri dan dokumentasi kegiatan warga Sandy Shores.",
+    description: "Akses seluruh tab umum portal & operasional termasuk dokumentasi (kecuali tab khusus Korlap/Humas dan Bendahara).",
     badgeClass:
       "bg-purple-100 dark:bg-purple-950/70 text-purple-900 dark:text-purple-300 border-purple-400/70 dark:border-purple-600/60",
-    allowedTabs: ["gallery", "security"],
+    allowedTabs: [...SHARED_ADMIN_TABS],
   },
   koordinator_humas: {
     id: "koordinator_humas",
     label: "Koordinator & Humas",
     shortLabel: "Korlap / Humas",
-    description: "Mengelola kotak masuk layanan, verifikasi calon anggota (SC), dan database anggota.",
+    description: "Akses seluruh tab umum + tab khusus Verifikasi Anggota (SC) & Database Anggota (kecuali tab khusus Bendahara).",
     badgeClass:
       "bg-sky-100 dark:bg-sky-950/70 text-sky-900 dark:text-sky-300 border-sky-400/70 dark:border-sky-600/60",
-    allowedTabs: ["submissions", "member_registrations", "members_db", "security"],
+    allowedTabs: [...SHARED_ADMIN_TABS, ...KORLAP_HUMAS_EXCLUSIVE_TABS],
   },
   bendahara: {
     id: "bendahara",
     label: "Bendahara",
     shortLabel: "Bendahara",
-    description: "Pencatatan uang kas anggota dan buku keuangan kas LSM.",
+    description: "Akses seluruh tab umum + tab khusus Catat Uang Kas & Keuangan (kecuali tab khusus Korlap/Humas).",
     badgeClass:
       "bg-emerald-100 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-300 border-emerald-400/70 dark:border-emerald-600/60",
-    allowedTabs: ["member_kas", "kas_db", "security"],
+    allowedTabs: [...SHARED_ADMIN_TABS, ...BENDAHARA_EXCLUSIVE_TABS],
   },
   logistik: {
     id: "logistik",
     label: "Logistik",
     shortLabel: "Logistik",
-    description: "Mengelola batch, jatah, dan distribusi Voucher Jasra.",
+    description: "Akses seluruh tab umum portal & operasional termasuk Voucher Jasra (kecuali tab khusus Korlap/Humas dan Bendahara).",
     badgeClass:
       "bg-orange-100 dark:bg-orange-950/70 text-orange-900 dark:text-orange-300 border-orange-400/70 dark:border-orange-600/60",
-    allowedTabs: ["jasra_panel", "security"],
+    allowedTabs: [...SHARED_ADMIN_TABS],
   },
 };
 

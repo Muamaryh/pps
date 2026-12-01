@@ -1838,6 +1838,7 @@ export default function AdminModal({
 
   function handleEditMemberPhotoUpload(file, field) {
     if (!file) return;
+    if (!validateImageUploadSize(file)) return;
 
     compressImage(file, (compressedBase64) => {
       setEditMemberModal((prev) => ({
@@ -2472,7 +2473,7 @@ export default function AdminModal({
     try {
       let credentialSource = initialData;
       try {
-        const fresh = await loadCloudData();
+        const fresh = await loadCloudData({ configOnly: true });
         if (fresh) credentialSource = fresh;
       } catch (err) {
         console.warn("Could not fetch fresh cloud data for login verification:", err);
@@ -3210,8 +3211,24 @@ export default function AdminModal({
     }
   }
 
-  // Smart HD Image Compressor via Canvas (Max ~1MB ceiling, crystal clear non-burik resolution)
+  const MAX_IMAGE_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB max per uploaded image
+
+  function validateImageUploadSize(file) {
+    if (!file) return false;
+    if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+      onShowToast(
+        `Ukuran foto "${file.name}" (${sizeMb} MB) melebihi batas maksimal 2 MB! Silakan kompres atau pilih foto yang lebih kecil.`,
+        "error"
+      );
+      return false;
+    }
+    return true;
+  }
+
+  // Smart HD Image Compressor via Canvas (Max 2MB input, compressed cleanly for Firestore chunks)
   function compressImage(file, callback, maxSize = 1200, quality = 0.88) {
+    if (!validateImageUploadSize(file)) return;
     const reader = new FileReader();
     reader.onload = (e) => {
       const img = new Image();
@@ -3751,6 +3768,17 @@ export default function AdminModal({
 
   // Save to Firebase
   async function handleSave() {
+    if (
+      isCloudLoading ||
+      formData?._galleryComplete === false ||
+      formData?._orgComplete === false
+    ) {
+      onShowToast(
+        "Sedang memuat data lengkap struktur & dokumentasi dari server. Tunggu sebentar lalu coba simpan lagi.",
+        "info"
+      );
+      return;
+    }
     setIsSaving(true);
     try {
       await saveCloudData(formData);
@@ -5532,7 +5560,7 @@ export default function AdminModal({
 
                         <div>
                           <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                            Foto Profil
+                            Foto Profil <span className="text-slate-500 dark:text-slate-400 font-normal">(Maks. 2 MB)</span>
                           </label>
                           <div className="flex items-center gap-2.5">
                             <input
@@ -5752,9 +5780,12 @@ export default function AdminModal({
                         </div>
 
                         <div>
-                          <div className="flex items-center justify-between mb-1.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
                             <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300">
-                              Foto Dokumentasi ({getGalleryItemPhotos(item).length} Foto)
+                              Foto Dokumentasi ({getGalleryItemPhotos(item).length} Foto){" "}
+                              <span className="text-slate-500 dark:text-slate-400 font-normal">
+                                (Maks. 2 MB/foto)
+                              </span>
                             </label>
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <label className="cursor-pointer text-[10px] font-heading font-black py-1 px-2 rounded bg-[#FACC15] text-[#111827] border border-black/20 dark:border-white/15 shadow-xs hover:bg-[#EAB308] flex items-center gap-1 active:translate-x-0.5">
@@ -9163,9 +9194,9 @@ export default function AdminModal({
                     <button
                       type="button"
                       onClick={handleSave}
-                      disabled={isSaving || !isDirty}
+                      disabled={isSaving || isCloudLoading || !isDirty}
                       className={`btn text-xs py-2 px-5 border-2 font-black transition-all flex items-center gap-1.5 ${
-                        isDirty
+                        isDirty && !isCloudLoading
                           ? "bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] border-black shadow-xs cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
                           : "bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed border-slate-300 dark:border-slate-700 shadow-none"
                       }`}
@@ -9174,6 +9205,11 @@ export default function AdminModal({
                         <>
                           <Save size={15} className="text-[#DC2626] animate-spin" />
                           <span>Menyimpan Data...</span>
+                        </>
+                      ) : isCloudLoading ? (
+                        <>
+                          <Save size={15} className="text-slate-500 animate-spin" />
+                          <span>Memuat Data...</span>
                         </>
                       ) : isDirty ? (
                         <>

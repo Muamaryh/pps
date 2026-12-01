@@ -259,7 +259,78 @@ function normalizeGalleryOrder(gallery) {
   return gallery;
 }
 
-export async function loadCloudData() {
+export async function loadFullOrgCloud() {
+  const orgMetaSnap = await getDoc(doc(db, "pps_website", "org_meta"));
+  if (orgMetaSnap.exists()) {
+    const meta = orgMetaSnap.data() || {};
+    const chunkCount = Math.max(1, Number(meta.chunkCount) || 1);
+    const promises = [];
+    for (let i = 0; i < chunkCount; i++) {
+      promises.push(getDoc(doc(db, "pps_website", "org_" + i)));
+    }
+    const chunkSnaps = await Promise.all(promises);
+    let loadedOrg = [];
+    chunkSnaps.forEach((s) => {
+      if (s.exists() && Array.isArray(s.data()?.items)) {
+        loadedOrg = loadedOrg.concat(s.data().items);
+      }
+    });
+    return {
+      items: loadedOrg,
+      totalCount: Number(meta.totalItems) || loadedOrg.length,
+      complete: true,
+    };
+  }
+  const orgSnap = await getDoc(doc(db, "pps_website", "org"));
+  if (orgSnap.exists() && Array.isArray(orgSnap.data()?.items)) {
+    const items = orgSnap.data().items;
+    return { items, totalCount: items.length, complete: true };
+  }
+  return { items: defaultData.org || [], totalCount: (defaultData.org || []).length, complete: true };
+}
+
+export async function loadFullGalleryCloud() {
+  const metaSnap = await getDoc(doc(db, "pps_website", "gallery_meta"));
+  if (metaSnap.exists()) {
+    const meta = metaSnap.data() || {};
+    const chunkCount = Math.max(1, Number(meta.chunkCount) || 1);
+    const promises = [];
+    for (let i = 0; i < chunkCount; i++) {
+      promises.push(getDoc(doc(db, "pps_website", "gallery_" + i)));
+    }
+    const chunkSnaps = await Promise.all(promises);
+    let loadedGallery = [];
+    chunkSnaps.forEach((s) => {
+      if (s.exists() && Array.isArray(s.data()?.items)) {
+        loadedGallery = loadedGallery.concat(s.data().items);
+      }
+    });
+    const normalized = normalizeGalleryOrder(loadedGallery);
+    return {
+      items: normalized,
+      totalCount: Number(meta.totalItems) || normalized.length,
+      complete: true,
+    };
+  }
+  const galSnap = await getDoc(doc(db, "pps_website", "gallery"));
+  if (galSnap.exists() && Array.isArray(galSnap.data()?.items)) {
+    const normalized = normalizeGalleryOrder(galSnap.data().items);
+    return { items: normalized, totalCount: normalized.length, complete: true };
+  }
+  return {
+    items: normalizeGalleryOrder(defaultData.gallery || []),
+    totalCount: (defaultData.gallery || []).length,
+    complete: true,
+  };
+}
+
+export async function loadCloudData(options = {}) {
+  const {
+    configOnly = false,
+    orgPreviewChunks = null,
+    galleryPreviewChunks = null,
+  } = options || {};
+
   try {
     const docRef = doc(db, ...CONFIG_DOC_PATH);
     const docSnap = await getDoc(docRef);
@@ -267,13 +338,24 @@ export async function loadCloudData() {
     let rawData = docSnap.exists() ? docSnap.data() : { ...defaultData };
     let data = sanitizeDiscordLinks(mergeWithDefaults(sanitizeSandyShores(rawData)));
 
-    // 1. Load Org members from chunks or separate doc if available (HD Uncapped Capacity)
+    if (configOnly) {
+      data._orgComplete = false;
+      data._galleryComplete = false;
+      return data;
+    }
+
+    // 1. Load Org members (supports preview chunk cap for fast homepage paint)
     try {
       const orgMetaSnap = await getDoc(doc(db, "pps_website", "org_meta"));
       if (orgMetaSnap.exists()) {
-        const { chunkCount } = orgMetaSnap.data();
+        const meta = orgMetaSnap.data() || {};
+        const chunkCount = Math.max(1, Number(meta.chunkCount) || 1);
+        const targetChunks =
+          typeof orgPreviewChunks === "number" && orgPreviewChunks > 0
+            ? Math.min(chunkCount, orgPreviewChunks)
+            : chunkCount;
         const promises = [];
-        for (let i = 0; i < (chunkCount || 1); i++) {
+        for (let i = 0; i < targetChunks; i++) {
           promises.push(getDoc(doc(db, "pps_website", "org_" + i)));
         }
         const chunkSnaps = await Promise.all(promises);
@@ -286,23 +368,33 @@ export async function loadCloudData() {
         if (loadedOrg.length > 0) {
           data.org = loadedOrg;
         }
+        data._orgTotalCount = Number(meta.totalItems) || loadedOrg.length;
+        data._orgComplete = targetChunks >= chunkCount;
       } else {
         const orgSnap = await getDoc(doc(db, "pps_website", "org"));
         if (orgSnap.exists() && Array.isArray(orgSnap.data()?.items)) {
           data.org = orgSnap.data().items;
         }
+        data._orgTotalCount = Array.isArray(data.org) ? data.org.length : 0;
+        data._orgComplete = true;
       }
     } catch (e) {
       console.warn("Notice loading org collection:", e);
+      data._orgComplete = false;
     }
 
-    // 2. Load Gallery from chunks or separate doc if available
+    // 2. Load Gallery (supports preview chunk cap for fast homepage paint; full chunks lazy-loaded on /dokumentasi & /admin)
     try {
       const metaSnap = await getDoc(doc(db, "pps_website", "gallery_meta"));
       if (metaSnap.exists()) {
-        const { chunkCount } = metaSnap.data();
+        const meta = metaSnap.data() || {};
+        const chunkCount = Math.max(1, Number(meta.chunkCount) || 1);
+        const targetChunks =
+          typeof galleryPreviewChunks === "number" && galleryPreviewChunks > 0
+            ? Math.min(chunkCount, galleryPreviewChunks)
+            : chunkCount;
         const promises = [];
-        for (let i = 0; i < (chunkCount || 1); i++) {
+        for (let i = 0; i < targetChunks; i++) {
           promises.push(getDoc(doc(db, "pps_website", "gallery_" + i)));
         }
         const chunkSnaps = await Promise.all(promises);
@@ -312,17 +404,40 @@ export async function loadCloudData() {
             loadedGallery = loadedGallery.concat(s.data().items);
           }
         });
-        if (loadedGallery.length > 0) {
+
+        // Safety: if chunk 0 holds legacy oldest-first order, load full gallery so newest items sort to top
+        if (targetChunks < chunkCount && loadedGallery[0]?.title?.includes("AYO DEMO")) {
+          const restPromises = [];
+          for (let i = targetChunks; i < chunkCount; i++) {
+            restPromises.push(getDoc(doc(db, "pps_website", "gallery_" + i)));
+          }
+          const restSnaps = await Promise.all(restPromises);
+          restSnaps.forEach((s) => {
+            if (s.exists() && Array.isArray(s.data()?.items)) {
+              loadedGallery = loadedGallery.concat(s.data().items);
+            }
+          });
           data.gallery = normalizeGalleryOrder(loadedGallery);
+          data._galleryTotalCount = Number(meta.totalItems) || data.gallery.length;
+          data._galleryComplete = true;
+        } else {
+          if (loadedGallery.length > 0) {
+            data.gallery = normalizeGalleryOrder(loadedGallery);
+          }
+          data._galleryTotalCount = Number(meta.totalItems) || loadedGallery.length;
+          data._galleryComplete = targetChunks >= chunkCount;
         }
       } else {
         const galSnap = await getDoc(doc(db, "pps_website", "gallery"));
         if (galSnap.exists() && Array.isArray(galSnap.data()?.items)) {
           data.gallery = normalizeGalleryOrder(galSnap.data().items);
         }
+        data._galleryTotalCount = Array.isArray(data.gallery) ? data.gallery.length : 0;
+        data._galleryComplete = true;
       }
     } catch (e) {
       console.warn("Notice loading gallery collection:", e);
+      data._galleryComplete = false;
     }
 
     if (data.gallery) {
@@ -359,10 +474,16 @@ export async function loadCloudData() {
 
 export async function saveCloudData(newData) {
   try {
+    if (newData?._orgComplete === false || newData?._galleryComplete === false) {
+      throw new Error(
+        "Data struktur atau dokumentasi belum termuat penuh. Tunggu sebentar lalu coba simpan lagi."
+      );
+    }
+
     const timestamp = new Date().toISOString();
     const tasks = [];
 
-    // 1. Save Org with automatic chunking (Uncapped capacity, supports unlimited HD crystal-clear photos!)
+    // 1. Save Org with automatic chunking (Uncapped capacity, no redundant legacy duplicate when chunked)
     const orgItems = newData.org || [];
     const orgChunks = chunkArray(orgItems, 350000);
 
@@ -395,21 +516,19 @@ export async function saveCloudData(newData) {
           })
         );
       });
+      // Remove legacy duplicate single org doc when chunked storage is active
+      tasks.push(deleteDoc(doc(db, "pps_website", "org")).catch(() => {}));
     } else {
-      try {
-        tasks.push(deleteDoc(doc(db, "pps_website", "org_meta")));
-      } catch {}
+      tasks.push(deleteDoc(doc(db, "pps_website", "org_meta")).catch(() => {}));
+      tasks.push(
+        setDoc(doc(db, "pps_website", "org"), {
+          items: orgChunks[0] || orgItems,
+          updatedAt: timestamp,
+        })
+      );
     }
 
-    // Always keep primary doc for backward compatibility
-    tasks.push(
-      setDoc(doc(db, "pps_website", "org"), {
-        items: orgChunks[0] || orgItems,
-        updatedAt: timestamp,
-      })
-    );
-
-    // 2. Save Gallery with automatic chunking (Uncapped capacity, supports unlimited photos!)
+    // 2. Save Gallery with automatic chunking (no redundant legacy pps_website/gallery duplicate)
     const galleryItems = newData.gallery || [];
     const chunks = chunkArray(galleryItems, 350000);
 
@@ -443,19 +562,17 @@ export async function saveCloudData(newData) {
       );
     });
 
-    if (chunks.length > 0) {
-      tasks.push(
-        setDoc(doc(db, "pps_website", "gallery"), {
-          items: chunks[0],
-          updatedAt: timestamp,
-        })
-      );
-    }
+    // Always clean up legacy duplicate pps_website/gallery doc (all reads use gallery_meta + gallery_0..N)
+    tasks.push(deleteDoc(doc(db, "pps_website", "gallery")).catch(() => {}));
 
     // 3. Save clean config to pps_website/config (Text-only, ~3KB, never hits 1MB limit!)
     const cleanConfig = { ...newData };
     delete cleanConfig.org;
     delete cleanConfig.gallery;
+    delete cleanConfig._orgComplete;
+    delete cleanConfig._galleryComplete;
+    delete cleanConfig._orgTotalCount;
+    delete cleanConfig._galleryTotalCount;
     cleanConfig._storageVersion = 2;
     cleanConfig.updatedAt = timestamp;
 
@@ -488,7 +605,7 @@ export async function resetCloudData() {
     updatedAt: new Date().toISOString(),
   });
   await setDoc(doc(db, "pps_website", "gallery_0"), { items: defaultData.gallery || [] });
-  await setDoc(doc(db, "pps_website", "gallery"), { items: defaultData.gallery || [] });
+  await deleteDoc(doc(db, "pps_website", "gallery")).catch(() => {});
 
   safeSetLocalStorage("pps_cached_data", createLightweightCache(defaultData));
   return defaultData;
