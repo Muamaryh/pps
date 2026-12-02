@@ -867,6 +867,26 @@ export async function scanKtpImage(imageFileOrUrl, onProgress, options = {}) {
   // 1. Try Gemini Vision AI first (resolves key from localStorage, env, or Cloud Firestore)
   try {
     const geminiRes = await scanKtpWithGemini(imageFileOrUrl, null, options);
+    if (geminiRes && geminiRes.notKtp) {
+      if (typeof onProgress === "function") onProgress(100);
+      return {
+        success: false,
+        notKtp: true,
+        source: "gemini-ai",
+        modelUsed: geminiRes.modelUsed,
+        message: geminiRes.message,
+        fields: {
+          firstName: "",
+          lastName: "",
+          fullName: "",
+          dob: "",
+          sex: "",
+          nationality: "",
+          citizenId: "",
+          citizenIdCandidates: [],
+        },
+      };
+    }
     if (geminiRes && geminiRes.success && geminiRes.fields) {
       if (typeof onProgress === "function") onProgress(100);
       return {
@@ -1219,6 +1239,30 @@ export async function scanUfcScreenshotImage(imageFileOrUrl, onProgress, options
   try {
     if (typeof onProgress === "function") onProgress(35);
     const aiRes = await scanCombinedEventWithGemini(imageFileOrUrl);
+    if (aiRes && aiRes.notEventScreenshot) {
+      if (typeof onProgress === "function") onProgress(100);
+      return {
+        success: false,
+        notEventScreenshot: true,
+        source: "gemini-ai",
+        message: aiRes.message,
+        parsed: {
+          isValidUfc: false,
+          rejectionReason:
+            "Gambar tidak terdeteksi sebagai screenshot KTP IC / Status HUD FiveM! Pastikan mengunggah screenshot yang sesuai.",
+          dateTime: "",
+          hasDate: false,
+          jobStatus: "",
+          gangStatus: "",
+          isCivilian: false,
+          isNoGang: false,
+          firstName: "",
+          lastName: "",
+          fullName: "",
+          citizenId: "",
+        },
+      };
+    }
     if (aiRes && aiRes.success && aiRes.fields) {
       const f = aiRes.fields;
       const jobStr = f.jobStatus || "";

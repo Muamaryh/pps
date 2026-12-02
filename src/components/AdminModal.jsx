@@ -736,6 +736,16 @@ export default function AdminModal({
     rawInput: "",
   });
 
+  // Tab Pengurus & Divisi: Modal Foto Profil via Link HD
+  const [orgPhotoLinkModal, setOrgPhotoLinkModal] = useState({
+    isOpen: false,
+    targetType: null, // "member" | "subMember" | "addDivision"
+    memberIndex: null,
+    subIndex: null,
+    targetLabel: "",
+    urlInput: "",
+  });
+
   const [memberTabSubView, setMemberTabSubView] = useState("members"); // 'members' | 'external_jasra'
   const [editingExternalJasra, setEditingExternalJasra] = useState(null);
   const [isScanningExternalOcr, setIsScanningExternalOcr] = useState(false);
@@ -3518,6 +3528,76 @@ export default function AdminModal({
     }, 960, 0.88);
   }
 
+  function handleOpenOrgPhotoLinkModal({ targetType, memberIndex = null, subIndex = null, targetLabel = "", currentPhoto = "" }) {
+    const initialUrl =
+      typeof currentPhoto === "string" && /^https?:\/\//i.test(currentPhoto.trim())
+        ? currentPhoto.trim()
+        : "";
+    setOrgPhotoLinkModal({
+      isOpen: true,
+      targetType,
+      memberIndex,
+      subIndex,
+      targetLabel,
+      urlInput: initialUrl,
+    });
+  }
+
+  function handleConfirmOrgPhotoLink(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const cleanUrl = String(orgPhotoLinkModal.urlInput || "")
+      .trim()
+      .replace(/^[<("']+|[>)"']+$/g, "");
+
+    if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrl)) {
+      onShowToast("URL foto tidak valid! Pastikan diawali http:// atau https://", "error");
+      return;
+    }
+
+    if (orgPhotoLinkModal.targetType === "member" && orgPhotoLinkModal.memberIndex !== null) {
+      handleMemberChange(orgPhotoLinkModal.memberIndex, "photo", cleanUrl);
+      onShowToast("Link foto profil pengurus HD berhasil dipasang!", "success");
+    } else if (
+      orgPhotoLinkModal.targetType === "subMember" &&
+      orgPhotoLinkModal.memberIndex !== null &&
+      orgPhotoLinkModal.subIndex !== null
+    ) {
+      setFormData((prev) => {
+        const newOrg = [...prev.org];
+        const currentSubs = Array.isArray(newOrg[orgPhotoLinkModal.memberIndex]?.subMembers)
+          ? [...newOrg[orgPhotoLinkModal.memberIndex].subMembers]
+          : getSubMembers(newOrg[orgPhotoLinkModal.memberIndex]).map((s) => ({ ...s }));
+        if (currentSubs[orgPhotoLinkModal.subIndex]) {
+          currentSubs[orgPhotoLinkModal.subIndex] = {
+            ...currentSubs[orgPhotoLinkModal.subIndex],
+            photo: cleanUrl,
+          };
+          newOrg[orgPhotoLinkModal.memberIndex] = {
+            ...newOrg[orgPhotoLinkModal.memberIndex],
+            subMembers: currentSubs,
+          };
+        }
+        return { ...prev, org: newOrg };
+      });
+      onShowToast("Link foto staf divisi HD berhasil dipasang!", "success");
+    } else if (orgPhotoLinkModal.targetType === "addDivision") {
+      setAddDivisionModal((prev) => ({
+        ...prev,
+        photo: cleanUrl,
+      }));
+      onShowToast("Link foto kepala divisi HD siap disimpan!", "success");
+    }
+
+    setOrgPhotoLinkModal({
+      isOpen: false,
+      targetType: null,
+      memberIndex: null,
+      subIndex: null,
+      targetLabel: "",
+      urlInput: "",
+    });
+  }
+
   function handleAddSubMember(memberIndex) {
     setFormData((prev) => {
       const newOrg = [...prev.org];
@@ -5673,22 +5753,57 @@ export default function AdminModal({
                         </div>
 
                         <div>
-                          <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                            Foto Profil <span className="text-slate-500 dark:text-slate-400 font-normal">(Maks. 2 MB)</span>
+                          <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                            Foto Profil <span className="text-slate-500 dark:text-slate-400 font-normal">(Upload maks. 2 MB atau pakai Link HD)</span>
                           </label>
-                          <div className="flex items-center gap-2.5">
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => handleMemberPhoto(idx, e.target.files[0])}
-                              className="text-xs text-slate-700 dark:text-slate-300 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-2 file:border-black file:bg-[#FACC15] file:text-[#111827] file:font-heading file:font-black"
-                            />
+                          <div className="flex items-center gap-2 flex-wrap">
                             {member.photo && (
-                              <img
-                                src={member.photo}
-                                alt="Pratinjau"
-                                className="w-8 h-8 rounded object-cover border border-black/20 dark:border-white/15"
+                              <div className="relative group w-9 h-9 rounded-lg overflow-hidden border border-black/20 dark:border-white/20 shrink-0 bg-slate-200 dark:bg-[#20232E]">
+                                <img
+                                  src={member.photo}
+                                  alt="Pratinjau"
+                                  className="w-full h-full object-cover object-top"
+                                />
+                              </div>
+                            )}
+                            <label className="cursor-pointer text-[10px] font-heading font-black py-1.5 px-2.5 rounded-lg bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] border border-black/25 shadow-xs flex items-center gap-1.5 active:translate-x-0.5">
+                              <Upload size={12} className="text-[#DC2626]" />
+                              <span>Unggah File</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => {
+                                  if (e.target.files?.[0]) handleMemberPhoto(idx, e.target.files[0]);
+                                  e.target.value = "";
+                                }}
+                                className="hidden"
                               />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenOrgPhotoLinkModal({
+                                  targetType: "member",
+                                  memberIndex: idx,
+                                  targetLabel: `${member.role || "Pengurus"} - ${member.name || "Tanpa Nama"}`,
+                                  currentPhoto: member.photo || "",
+                                })
+                              }
+                              className="cursor-pointer text-[10px] font-heading font-black py-1.5 px-2.5 rounded-lg bg-white dark:bg-[#1E2230] text-[#111827] dark:text-slate-100 border border-black/20 dark:border-white/20 shadow-xs hover:bg-slate-100 dark:hover:bg-[#282D3E] flex items-center gap-1.5 active:translate-x-0.5"
+                              title="Tempel link URL gambar HD (Discord / Imgur / PostImages) tanpa kompresi"
+                            >
+                              <ExternalLink size={12} className="text-blue-600 dark:text-blue-400" />
+                              <span>+ Link HD</span>
+                            </button>
+                            {member.photo && (
+                              <button
+                                type="button"
+                                onClick={() => handleMemberChange(idx, "photo", "")}
+                                className="text-[10px] font-mono font-bold text-rose-600 dark:text-rose-400 hover:underline px-1 cursor-pointer"
+                                title="Hapus foto profil ini"
+                              >
+                                Hapus Foto
+                              </button>
                             )}
                           </div>
                         </div>
@@ -5753,17 +5868,35 @@ export default function AdminModal({
                                       </span>
                                     )}
                                   </div>
-                                  <label className="cursor-pointer text-[10px] font-bold py-1 px-2 rounded bg-white dark:bg-[#222634] border border-black dark:border-white/20 hover:bg-[#FACC15] hover:text-black">
-                                    Foto
+                                  <label className="cursor-pointer text-[10px] font-bold py-1 px-2 rounded bg-white dark:bg-[#222634] border border-black/30 dark:border-white/20 hover:bg-[#FACC15] hover:text-black">
+                                    File
                                     <input
                                       type="file"
                                       accept="image/*"
                                       className="hidden"
-                                      onChange={(e) =>
-                                        handleSubMemberPhoto(idx, sIdx, e.target.files[0])
-                                      }
+                                      onChange={(e) => {
+                                        if (e.target.files?.[0]) handleSubMemberPhoto(idx, sIdx, e.target.files[0]);
+                                        e.target.value = "";
+                                      }}
                                     />
                                   </label>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOpenOrgPhotoLinkModal({
+                                        targetType: "subMember",
+                                        memberIndex: idx,
+                                        subIndex: sIdx,
+                                        targetLabel: `Staf ${member.role || "Divisi"} - ${sub.name || "Tanpa Nama"}`,
+                                        currentPhoto: sub.photo || "",
+                                      })
+                                    }
+                                    className="cursor-pointer text-[10px] font-bold py-1 px-2 rounded bg-white dark:bg-[#222634] text-slate-800 dark:text-slate-100 border border-black/30 dark:border-white/20 hover:bg-blue-50 dark:hover:bg-blue-950/40 flex items-center gap-1"
+                                    title="Pasang foto staf via Link HD (Discord / Imgur / PostImages)"
+                                  >
+                                    <ExternalLink size={10} className="text-blue-600 dark:text-blue-400" />
+                                    <span>Link</span>
+                                  </button>
                                 </div>
 
                                 {/* Sub Member Name & Role Input */}
@@ -11711,10 +11844,10 @@ export default function AdminModal({
                   <label className="block text-xs font-heading font-black uppercase text-slate-700 dark:text-slate-300 mb-1">
                     Foto Profil Kepala Divisi
                   </label>
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <label className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-heading font-bold bg-[#FACC15] hover:bg-yellow-400 text-slate-950 border border-black/20 shadow-xs cursor-pointer active:scale-95 transition-all text-center">
                       <Upload size={13} />
-                      <span>Unggah Foto</span>
+                      <span>Unggah File</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -11723,9 +11856,25 @@ export default function AdminModal({
                           if (e.target.files && e.target.files[0]) {
                             handleAddDivisionPhoto(e.target.files[0]);
                           }
+                          e.target.value = "";
                         }}
                       />
                     </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOpenOrgPhotoLinkModal({
+                          targetType: "addDivision",
+                          targetLabel: addDivisionModal.role || "Divisi Baru",
+                          currentPhoto: addDivisionModal.photo || "",
+                        })
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-heading font-bold bg-white dark:bg-[#20232E] hover:bg-slate-100 dark:hover:bg-[#2A2E3D] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/20 shadow-xs cursor-pointer transition-all"
+                      title="Pasang foto kepala divisi via Link HD"
+                    >
+                      <ExternalLink size={12} className="text-blue-600 dark:text-blue-400" />
+                      <span>+ Link HD</span>
+                    </button>
 
                     {addDivisionModal.photo ? (
                       <div className="flex items-center gap-2">
@@ -12010,6 +12159,165 @@ export default function AdminModal({
                         ? `Tambahkan ${parsedPreview.validUrls.length} Foto HD`
                         : "Tambahkan Foto HD"}
                     </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Dialog: Pasang Foto Profil Pengurus / Staf via Link HD */}
+      {orgPhotoLinkModal.isOpen && (() => {
+        const cleanUrlPreview = String(orgPhotoLinkModal.urlInput || "")
+          .trim()
+          .replace(/^[<("']+|[>)"']+$/g, "");
+        const isValidUrlPreview = /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrlPreview);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() =>
+              setOrgPhotoLinkModal({
+                isOpen: false,
+                targetType: null,
+                memberIndex: null,
+                subIndex: null,
+                targetLabel: "",
+                urlInput: "",
+              })
+            }
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setOrgPhotoLinkModal({
+                  isOpen: false,
+                  targetType: null,
+                  memberIndex: null,
+                  subIndex: null,
+                  targetLabel: "",
+                  urlInput: "",
+                });
+              }
+            }}
+            className="fixed inset-0 z-[140] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="p-4 sm:p-6 bg-white dark:bg-[#1E212B] border border-black/20 dark:border-white/15 max-w-lg w-full rounded-2xl overflow-hidden flex flex-col gap-4 shadow-2xl select-text"
+            >
+              {/* Header Modal */}
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-black/15 dark:border-white/10">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#FACC15] text-[#111827] border border-yellow-500/80 flex items-center justify-center shrink-0 shadow-xs">
+                    <ExternalLink size={18} className="text-[#DC2626]" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
+                      Foto Profil via Link HD
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                      {orgPhotoLinkModal.targetLabel || "Pengurus & Divisi"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOrgPhotoLinkModal({
+                      isOpen: false,
+                      targetType: null,
+                      memberIndex: null,
+                      subIndex: null,
+                      targetLabel: "",
+                      urlInput: "",
+                    })
+                  }
+                  className="w-8 h-8 rounded-lg border border-black/15 dark:border-white/10 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                  title="Tutup (Esc)"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmOrgPhotoLink} className="flex flex-col gap-3.5">
+                <div>
+                  <label className="block text-[11px] font-heading font-black uppercase text-slate-700 dark:text-slate-300 mb-1">
+                    Tempel URL Foto (Discord, Imgur, PostImages, dll)
+                  </label>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
+                    Kualitas tetap 100% HD tanpa kompresi dan super ringan untuk database struktur pengurus.
+                  </p>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={orgPhotoLinkModal.urlInput}
+                    onChange={(e) =>
+                      setOrgPhotoLinkModal((prev) => ({
+                        ...prev,
+                        urlInput: e.target.value,
+                      }))
+                    }
+                    placeholder="https://cdn.discordapp.com/attachments/.../profil.png"
+                    className="input-field w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 rounded-xl"
+                  />
+                </div>
+
+                {/* Live Preview */}
+                {orgPhotoLinkModal.urlInput.trim() && (
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#14161F] border border-black/10 dark:border-white/10 flex items-center gap-3">
+                    {isValidUrlPreview ? (
+                      <>
+                        <div className="w-16 h-16 rounded-xl overflow-hidden border border-black/20 dark:border-white/20 bg-black shrink-0">
+                          <img
+                            src={cleanUrlPreview}
+                            alt="Pratinjau Foto Profil"
+                            className="w-full h-full object-cover object-top"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                            <CheckCircle2 size={13} />
+                            <span>Link valid siap dipasang</span>
+                          </span>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 break-all line-clamp-2">
+                            {cleanUrlPreview}
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-rose-600 dark:text-rose-400">
+                        <AlertCircle size={13} />
+                        <span>URL harus diawali http:// atau https://</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/10 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOrgPhotoLinkModal({
+                        isOpen: false,
+                        targetType: null,
+                        memberIndex: null,
+                        subIndex: null,
+                        targetLabel: "",
+                        urlInput: "",
+                      })
+                    }
+                    className="btn py-2 px-3.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-heading font-black border border-black/15 dark:border-white/10 rounded-lg cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!isValidUrlPreview}
+                    className="btn py-2 px-4 bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 text-xs font-heading font-black border border-black/25 shadow-xs flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer rounded-lg"
+                  >
+                    <Check size={14} className="text-[#DC2626]" />
+                    <span>Gunakan Foto HD</span>
                   </button>
                 </div>
               </form>

@@ -329,6 +329,17 @@ export async function scanStatusImage(imageFileOrUrl, onProgress = null) {
   try {
     if (typeof onProgress === "function") onProgress(35);
     const geminiResult = await scanStatusWithGemini(imageFileOrUrl);
+    if (geminiResult && geminiResult.notHud) {
+      if (typeof onProgress === "function") onProgress(100);
+      return {
+        success: false,
+        notHud: true,
+        source: "gemini-ai",
+        modelUsed: geminiResult.modelUsed,
+        message: geminiResult.message,
+        fields: { time: "", jobStatus: "", gangAffiliation: "" },
+      };
+    }
     if (geminiResult && geminiResult.success && geminiResult.fields) {
       const cleaned = cleanExtractedStatus(geminiResult.fields);
       if (cleaned.time || cleaned.jobStatus || cleaned.gangAffiliation) {

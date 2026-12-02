@@ -37,12 +37,33 @@ export default function MemberRegistrationModal({
   const [submittedData, setSubmittedData] = useState(null);
   const [rejectedData, setRejectedData] = useState(null);
   const [existingMembers, setExistingMembers] = useState([]);
+  const [discordCountdown, setDiscordCountdown] = useState(null);
+  const [autoRedirectCancelled, setAutoRedirectCancelled] = useState(false);
+  const [hasOpenedDiscord, setHasOpenedDiscord] = useState(false);
 
   // Guide Modal State for Samples
   const [guideModalOpen, setGuideModalOpen] = useState(false);
   const [guideTab, setGuideTab] = useState("status"); // "status" | "ktp" | "profile"
 
   const activeDiscordUrl = discordUrl || "https://discord.gg/gb7ajBMduF";
+
+  // Auto-redirect countdown to Discord after successful registration (immune to popup blockers)
+  useEffect(() => {
+    if (!submittedData || autoRedirectCancelled || hasOpenedDiscord || discordCountdown === null) {
+      return;
+    }
+    if (discordCountdown <= 0) {
+      setHasOpenedDiscord(true);
+      if (typeof window !== "undefined") {
+        window.location.href = activeDiscordUrl;
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDiscordCountdown((prev) => (typeof prev === "number" ? prev - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [submittedData, autoRedirectCancelled, hasOpenedDiscord, discordCountdown, activeDiscordUrl]);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -219,7 +240,12 @@ export default function MemberRegistrationModal({
           setOcrSuccess(false);
           setOcrCidCandidates([]);
           if (onShowToast) {
-            onShowToast("Gagal memindai KTP otomatis. Anda tetap dapat mengisinya secara manual.", "info");
+            onShowToast(
+              scanResult?.notKtp
+                ? "Gambar tidak terdeteksi sebagai KTP IC FiveM! Pastikan mengunggah foto KTP karakter sesuai contoh."
+                : "Gagal memindai KTP otomatis. Anda tetap dapat mengisinya secara manual.",
+              scanResult?.notKtp ? "error" : "info"
+            );
           }
         }
       })
@@ -298,7 +324,12 @@ export default function MemberRegistrationModal({
         } else {
           setStatusOcrSuccess(false);
           if (onShowToast) {
-            onShowToast("Teks Status HUD belum terbaca otomatis. Anda dapat melengkapinya secara manual.", "info");
+            onShowToast(
+              scanResult?.notHud
+                ? "Gambar tidak terdeteksi sebagai screenshot Status HUD IC! Pastikan mengunggah screenshot HUD (Jam, Pekerjaan, Gang) sesuai contoh."
+                : "Teks Status HUD belum terbaca otomatis. Anda dapat melengkapinya secara manual.",
+              scanResult?.notHud ? "error" : "info"
+            );
           }
         }
       })
@@ -405,8 +436,11 @@ export default function MemberRegistrationModal({
         statusJob: formData.statusJob.trim(),
         statusGang: formData.statusGang.trim(),
       });
+      setAutoRedirectCancelled(false);
+      setHasOpenedDiscord(false);
+      setDiscordCountdown(5);
       if (onShowToast) {
-        onShowToast("Pendaftaran Anggota berhasil dikirim! Menunggu verifikasi pengurus.", "success");
+        onShowToast("Pendaftaran berhasil dikirim! Mengarahkan ke Discord LSM PPS...", "success");
       }
     } catch (err) {
       console.error("Submit member error:", err);
@@ -429,6 +463,9 @@ export default function MemberRegistrationModal({
   function handleCloseAndReset() {
     setSubmittedData(null);
     setRejectedData(null);
+    setDiscordCountdown(null);
+    setAutoRedirectCancelled(false);
+    setHasOpenedDiscord(false);
     setFormData({
       fullName: "",
       icNumber: "",
@@ -493,32 +530,88 @@ export default function MemberRegistrationModal({
           {/* Modal Body */}
           <div className="p-4 sm:p-6 overflow-y-auto flex-1 flex flex-col gap-4">
             {submittedData ? (
-              /* Success Screen (Verification Pending) */
-              <div className="py-3 flex flex-col items-center text-center max-w-lg mx-auto">
-                <PizzaMascot size="sm" variant="waving" speechBubble="PENGAJUAN TERCATAT!" className="mb-2" />
+              /* Success Screen (Step 2: Mandatory Join Discord + Auto-Redirect) */
+              <div className="py-2 flex flex-col items-center text-center max-w-lg mx-auto">
+                <PizzaMascot size="sm" variant="waving" speechBubble="1 LANGKAH LAGI!" className="mb-2" />
 
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/80 border-2 border-amber-400 text-amber-900 dark:text-amber-200 font-heading font-black text-xs uppercase mb-2 shadow-sm">
-                  <Clock size={14} className="text-amber-600 animate-pulse" />
-                  <span>TAHAP PROSES VERIFIKASI PENGURUS</span>
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-950/80 border-2 border-[#5865F2] text-[#4752C4] dark:text-indigo-200 font-heading font-black text-xs uppercase mb-2 shadow-sm">
+                  <Clock size={14} className="text-[#5865F2] dark:text-indigo-300 animate-pulse" />
+                  <span>LANGKAH 2 DARI 2 • WAJIB GABUNG DISCORD</span>
                 </div>
 
                 <h3 className="font-heading font-black text-xl sm:text-2xl text-slate-950 dark:text-slate-100 uppercase tracking-tight">
-                  Berkas Pendaftaran Berhasil Dikirim!
+                  Berkas Terkirim! Masuk Discord Sekarang
                 </h3>
 
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1 mb-4 leading-relaxed">
-                  Terima kasih telah mendaftar. Berkas <strong>KTP IC</strong> dan <strong>Status HUD IC</strong> Anda telah masuk ke portal peninjauan Pengurus LSM PPS.
+                  Berkas Anda sudah masuk ke Pengurus LSM PPS. <strong>Wajib bergabung ke server Discord resmi LSM PPS</strong> agar pengurus bisa memproses verifikasi dan menghubungi Anda.
                 </p>
 
+                {/* Primary Above-the-Fold Discord Join & Auto-Redirect Card */}
+                <div className="w-full p-4 rounded-2xl bg-[#5865F2]/10 dark:bg-[#5865F2]/15 border-2 border-[#5865F2] shadow-md flex flex-col gap-3 mb-4">
+                  {!autoRedirectCancelled && !hasOpenedDiscord && typeof discordCountdown === "number" && discordCountdown > 0 ? (
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2 text-xs font-heading font-black text-[#4752C4] dark:text-indigo-200">
+                        <span className="flex items-center gap-1.5">
+                          <Clock size={14} className="animate-spin" />
+                          <span>Otomatis masuk ke Discord dalam {discordCountdown} detik...</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAutoRedirectCancelled(true);
+                            setDiscordCountdown(null);
+                          }}
+                          className="text-[11px] font-mono font-bold underline text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer shrink-0"
+                        >
+                          Tahan dulu
+                        </button>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-[#5865F2] transition-all duration-1000 ease-linear"
+                          style={{ width: `${((5 - discordCountdown) / 5) * 100}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : hasOpenedDiscord ? (
+                    <div className="flex items-center justify-center gap-1.5 text-xs font-heading font-black text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2 size={15} />
+                      <span>Tautan Discord sudah dibuka! Klik lagi di bawah jika belum masuk.</span>
+                    </div>
+                  ) : (
+                    <div className="text-xs font-heading font-bold text-[#4752C4] dark:text-indigo-200">
+                      Klik tombol di bawah untuk langsung bergabung ke server Discord resmi LSM PPS:
+                    </div>
+                  )}
+
+                  <a
+                    href={activeDiscordUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      setHasOpenedDiscord(true);
+                      setDiscordCountdown(null);
+                    }}
+                    className="btn w-full py-3.5 px-4 bg-[#5865F2] hover:bg-[#4752C4] text-white border border-indigo-400/80 shadow-md font-heading font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 hover:-translate-y-0.5 active:translate-y-0.5 transition-all"
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.929 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.894.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
+                    </svg>
+                    <span>Gabung Discord LSM PPS Sekarang</span>
+                    <ExternalLink size={16} />
+                  </a>
+                </div>
+
                 {/* Important Disclaimer Card */}
-                <div className="w-full text-left p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border-2 border-amber-400 dark:border-amber-700/60 text-xs text-amber-950 dark:text-amber-200 mb-4 shadow-sm flex items-start gap-2.5">
-                  <AlertCircle size={20} className="text-amber-600 shrink-0 mt-0.5" />
+                <div className="w-full text-left p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-400 dark:border-amber-700/60 text-xs text-amber-950 dark:text-amber-200 mb-4 shadow-sm flex items-start gap-2.5">
+                  <AlertCircle size={18} className="text-amber-600 shrink-0 mt-0.5" />
                   <div className="leading-relaxed">
                     <strong className="font-heading font-black uppercase text-amber-900 dark:text-amber-300 block mb-0.5">
-                      Disclaimer Status Keanggotaan:
+                      Status Keanggotaan (Pending Verifikasi):
                     </strong>
                     <span>
-                      Pada tahap ini, Anda <strong>belum resmi</strong> menjadi anggota aktif LSM PPS sampai berkas diperiksa dan disetujui resmi oleh Admin Pengurus di panel pendaftaran.
+                      Anda <strong>belum resmi</strong> menjadi anggota aktif LSM PPS sebelum berkas disetujui Admin Pengurus dan Anda bergabung di server Discord LSM PPS.
                     </span>
                   </div>
                 </div>
@@ -566,32 +659,26 @@ export default function MemberRegistrationModal({
                     <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
                     <span>Notifikasi pendaftaran telah dikirimkan secara otomatis ke Discord Pengurus LSM PPS.</span>
                   </div>
-
-                  {/* Big Prominent Discord Button */}
-                  <div className="flex flex-col gap-1.5 mt-2 pt-2 border-t border-black/10 dark:border-white/10">
-                    <a
-                      href={activeDiscordUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn py-3 px-4 bg-[#5865F2] hover:bg-[#4752C4] text-white border border-indigo-400/60 shadow-sm font-heading font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 hover:-translate-y-0.5 active:translate-y-0.5 transition-all"
-                    >
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.929 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.894.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
-                      </svg>
-                      <span>Buka Discord LSM PPS</span>
-                      <ExternalLink size={15} />
-                    </a>
-                  </div>
                 </div>
 
-                {/* Close Button */}
-                <button
-                  type="button"
-                  onClick={handleCloseAndReset}
-                  className="btn text-xs py-2 px-6 bg-[#FACC15] text-[#111827] border border-amber-500/70 shadow-sm font-heading font-black cursor-pointer active:translate-y-0.5"
-                >
-                  Selesai & Kembali ke Beranda
-                </button>
+                {/* Secondary Close Button (de-emphasized until user has joined Discord) */}
+                {hasOpenedDiscord ? (
+                  <button
+                    type="button"
+                    onClick={handleCloseAndReset}
+                    className="btn text-xs py-2.5 px-6 bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] border border-amber-500/70 shadow-sm font-heading font-black cursor-pointer active:translate-y-0.5"
+                  >
+                    Selesai & Kembali ke Beranda
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleCloseAndReset}
+                    className="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline underline-offset-4 py-1.5 px-3 cursor-pointer"
+                  >
+                    Saya sudah tergabung di server Discord LSM PPS, tutup halaman ini
+                  </button>
+                )}
               </div>
             ) : rejectedData ? (
               /* Rejection Screen */
@@ -1146,27 +1233,38 @@ export default function MemberRegistrationModal({
                 </div>
 
                 {/* Tombol Submit */}
-                <button
-                  type="submit"
-                  disabled={isSubmitting || Boolean(duplicateMember)}
-                  className={`btn w-full py-3 border border-black/15 font-heading font-black text-sm uppercase shadow-md active:scale-[0.98] flex items-center justify-center gap-2 ${
-                    duplicateMember
-                      ? "bg-red-500 hover:bg-red-600 text-white cursor-not-allowed opacity-90"
-                      : "bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] disabled:opacity-50 cursor-pointer"
-                  }`}
-                >
-                  {duplicateMember ? (
-                    <>
-                      <AlertCircle size={16} />
-                      <span>Pendaftaran Ditolak (Sudah Pernah Terdaftar)</span>
-                    </>
-                  ) : (
-                    <>
-                      <Send size={16} />
-                      <span>{isSubmitting ? "Mengirim Berkas Pendaftaran..." : "Kirim Formulir Pendaftaran"}</span>
-                    </>
+                <div className="flex flex-col gap-1.5">
+                  <button
+                    type="submit"
+                    disabled={isSubmitting || Boolean(duplicateMember)}
+                    className={`btn w-full py-3 border border-black/15 font-heading font-black text-sm uppercase shadow-md active:scale-[0.98] flex items-center justify-center gap-2 ${
+                      duplicateMember
+                        ? "bg-red-500 hover:bg-red-600 text-white cursor-not-allowed opacity-90"
+                        : "bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] disabled:opacity-50 cursor-pointer"
+                    }`}
+                  >
+                    {duplicateMember ? (
+                      <>
+                        <AlertCircle size={16} />
+                        <span>Pendaftaran Ditolak (Sudah Pernah Terdaftar)</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send size={16} />
+                        <span>
+                          {isSubmitting
+                            ? "Mengirim Berkas Pendaftaran..."
+                            : "Kirim Formulir & Gabung Discord LSM PPS"}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                  {!duplicateMember && (
+                    <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
+                      Setelah formulir terkirim, Anda akan otomatis diarahkan masuk ke server Discord resmi LSM PPS.
+                    </p>
                   )}
-                </button>
+                </div>
               </form>
             )}
           </div>

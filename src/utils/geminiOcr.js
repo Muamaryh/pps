@@ -192,63 +192,75 @@ export async function scanKtpWithGemini(imageFileOrUrl, customKey = null, option
     ? `Anda adalah mesin OCR Vision AI berpresisi tinggi untuk membaca KTP IC game GTA V / FiveM Roleplay (Los Santos Identity / San Andreas Identity Card).
 FOKUS HANYA PADA 3 DATA PENTING: FIRST NAME, LAST NAME, dan CITIZEN ID (abaikan DOB, SEX, NATIONALITY, tanda tangan, dan watermark peta).
 
-CARA BERPIKIR SEBELUM AUTO-FILL (WAJIB DIIKUTI):
+VERIFIKASI PERTAMA & LARANGAN KERAS HALUSINASI (WAJIB):
+- Periksa apakah gambar ini BENAR-BENAR menampilkan kartu identitas / KTP IC GTA V / FiveM yang memiliki teks terbaca.
+- Jika gambar BUKAN KTP IC (misalnya foto random, meme, pemandangan, screenshot chat, gambar kosong, atau tidak ada teks KTP sama sekali), WAJIB set "isValidKtp": false dan isi SEMUA field teks dengan string kosong ""!
+- DILARANG KERAS mengarang, menebak, atau menyalin placeholder/format dari instruksi ini jika tidak benar-benar terlihat pada piksel gambar!
+
+CARA BERPIKIR SEBELUM AUTO-FILL (HANYA JIKA isValidKtp = true):
 Pada kartu identitas Los Santos Identity, label berada di kolom kiri dan nilainya SEJAJAR LURUS DI SEBELAH KANAN pada baris horizontal yang sama:
-1. Cari label "LAST NAME" -> baca teks yang sejajar lurus di sebelah kanannya pada baris yang sama (contoh: "WAZA"). Itu adalah "lastName". Jangan pernah tertukar dengan FIRST NAME!
-2. Cari label "FIRST NAME" -> baca teks yang sejajar lurus di sebelah kanannya pada baris yang sama (contoh: "KWAZA"). Itu adalah "firstName".
-3. "fullName" adalah gabungan "firstName" diikuti spasi lalu "lastName" (contoh: "KWAZA WAZA"). Pastikan ejaan tiap huruf nama 100% persis seperti di gambar tanpa typo!
-4. Cari label "CITIZEN ID" -> baca kode alfanumerik yang SEJAJAR LURUS DI SEBELAH KANANNYA pada baris yang sama (contoh: "J0RTP9DO" atau "B4500YVP").
+1. Cari label "LAST NAME" -> baca teks yang sejajar lurus di sebelah kanannya pada baris yang sama. Itu adalah "lastName". Jangan pernah tertukar dengan FIRST NAME!
+2. Cari label "FIRST NAME" -> baca teks yang sejajar lurus di sebelah kanannya pada baris yang sama. Itu adalah "firstName".
+3. "fullName" adalah gabungan "firstName" diikuti spasi lalu "lastName". Pastikan ejaan tiap huruf nama 100% persis seperti di gambar tanpa typo!
+4. Cari label "CITIZEN ID" -> baca kode alfanumerik yang SEJAJAR LURUS DI SEBELAH KANANNYA pada baris yang sama.
 
 ATURAN ANTI-TYPO CITIZEN ID (PERIKSA HURUF DEMI HURUF):
-- Citizen ID umumnya 6 s/d 10 karakter huruf kapital & angka (contoh: J0RTP9DO, ZJ1W71T7, E21J9V03, B4500YVP).
+- Citizen ID umumnya 6 s/d 10 karakter huruf kapital & angka.
 - Amati bentuk setiap karakter dengan cermat:
-  * Angka 0 (oval ramping/lonjong) vs Huruf O (bulat lebar) - contoh pada "J0RTP9DO": karakter ke-2 adalah angka 0, karakter terakhir adalah huruf O.
+  * Angka 0 (oval ramping/lonjong) vs Huruf O (bulat lebar).
   * Angka 9 vs Huruf S / P / g.
   * Angka 1 vs Huruf I / L.
   * Angka 8 vs Huruf B, Angka 5 vs Huruf S, Angka 2 vs Huruf Z, Angka 6 vs Huruf G, Huruf D vs 0/O.
 - DILARANG KERAS mengambil tulisan tanda tangan sambung/kursif di kiri bawah kartu atau gambar latar belakang peta/watermark sebagai nama maupun Citizen ID!
 - Jangan masukkan kata label ("FIRST NAME", "LAST NAME", "CITIZEN ID", "LOS SANTOS") ke dalam isi data.
 
-Tuliskan verifikasi ejaan baris-per-baris Anda terlebih dahulu pada field "reasoning", lalu isi hasil akhirnya secara presisi dalam JSON murni:
+Tuliskan verifikasi Anda pada field "reasoning", lalu isi JSON murni:
 {
-  "reasoning": "Baris LAST NAME sejajar kanan dengan ..., FIRST NAME sejajar kanan dengan ..., CITIZEN ID sejajar kanan dieja huruf-per-huruf: ...",
-  "firstName": "...",
-  "lastName": "...",
-  "fullName": "...",
-  "citizenId": "..."
+  "isValidKtp": true,
+  "reasoning": "",
+  "firstName": "",
+  "lastName": "",
+  "fullName": "",
+  "citizenId": ""
 }`
     : `Anda adalah mesin OCR Vision AI berspesialisasi tinggi untuk membaca KTP IC game GTA V / FiveM Roleplay (Los Santos Identity / San Andreas Identity Card).
 
-CARA BERPIKIR SEBELUM AUTO-FILL (WAJIB DIIKUTI):
+VERIFIKASI PERTAMA & LARANGAN KERAS HALUSINASI (WAJIB):
+- Periksa apakah gambar ini BENAR-BENAR menampilkan kartu identitas / KTP IC GTA V / FiveM yang memiliki teks terbaca.
+- Jika gambar BUKAN KTP IC (misalnya foto random, meme, pemandangan, screenshot chat, gambar kosong, atau tidak ada teks KTP sama sekali), WAJIB set "isValidKtp": false dan isi SEMUA field teks dengan string kosong ""!
+- DILARANG KERAS mengarang, menebak, atau menyalin placeholder/format dari instruksi ini jika tidak benar-benar terlihat pada piksel gambar!
+
+CARA BERPIKIR SEBELUM AUTO-FILL (HANYA JIKA isValidKtp = true):
 Pada kartu identitas Los Santos Identity, label berada di kolom kiri dan nilainya berada SEJAJAR LURUS DI SEBELAH KANAN pada baris horizontal yang sama:
-1. Cari label "LAST NAME" -> baca teks yang sejajar lurus di sebelah kanannya pada baris yang sama (contoh: "WAZA"). Itu adalah "lastName".
-2. Cari label "FIRST NAME" -> baca teks yang sejajar lurus di sebelah kanannya pada baris yang sama (contoh: "KWAZA"). Itu adalah "firstName".
-3. "fullName" adalah gabungan "firstName" diikuti spasi lalu "lastName" (contoh: "KWAZA WAZA").
-4. Cari label "DOB" -> baca tanggal lahir yang sejajar lurus di sebelah kanannya (contoh: "1998-01-01").
-5. Cari label "SEX" -> baca jenis kelamin yang sejajar lurus di sebelah kanannya ("Male" atau "Female").
-6. Cari label "NATIONALITY" -> baca kewarganegaraan yang sejajar lurus di sebelah kanannya (contoh: "INDONESIA").
-7. Cari label "CITIZEN ID" -> baca kode alfanumerik yang SEJAJAR LURUS DI SEBELAH KANANNYA pada baris yang sama (contoh: "J0RTP9DO").
+1. Cari label "LAST NAME" -> baca teks yang sejajar lurus di sebelah kanannya pada baris yang sama ("lastName").
+2. Cari label "FIRST NAME" -> baca teks yang sejajar lurus di sebelah kanannya pada baris yang sama ("firstName").
+3. "fullName" adalah gabungan "firstName" diikuti spasi lalu "lastName".
+4. Cari label "DOB" -> baca tanggal lahir yang sejajar lurus di sebelah kanannya ("dob").
+5. Cari label "SEX" -> baca jenis kelamin yang sejajar lurus di sebelah kanannya ("Male" atau "Female", atau "" jika tidak tampak).
+6. Cari label "NATIONALITY" -> baca kewarganegaraan yang sejajar lurus di sebelah kanannya ("nationality").
+7. Cari label "CITIZEN ID" -> baca kode alfanumerik yang SEJAJAR LURUS DI SEBELAH KANANNYA pada baris yang sama ("citizenId").
 
 ATURAN ANTI-TYPO CITIZEN ID (PERIKSA HURUF DEMI HURUF):
-- Citizen ID umumnya 6 s/d 10 karakter huruf kapital & angka (contoh: J0RTP9DO, ZJ1W71T7, E21J9V03).
-- Amati bentuk karakter dengan cermat:
-  * Angka 0 (oval ramping) vs Huruf O (bulat lebar) - contoh pada "J0RTP9DO": karakter ke-2 adalah angka 0, karakter terakhir adalah huruf O.
+- Citizen ID umumnya 6 s/d 10 karakter huruf kapital & angka.
+- Amati bentuk setiap karakter dengan cermat:
+  * Angka 0 (oval ramping) vs Huruf O (bulat lebar).
   * Angka 9 vs Huruf S / P / g.
   * Angka 1 vs Huruf I / L.
   * Angka 8 vs Huruf B, Angka 5 vs Huruf S, Angka 2 vs Huruf Z.
 - DILARANG KERAS mengambil tulisan tanda tangan sambung/kursif di kiri bawah kartu atau gambar latar belakang peta/watermark sebagai Citizen ID!
 - Jangan masukkan kata label ("FIRST NAME", "LAST NAME", "CITIZEN ID", "LOS SANTOS") ke dalam isi data.
 
-Tuliskan analisis singkat baris-per-baris Anda terlebih dahulu pada field "reasoning", lalu isi hasil akhirnya secara presisi dalam JSON murni:
+Tuliskan analisis singkat pada field "reasoning", lalu isi JSON murni:
 {
-  "reasoning": "Baris LAST NAME sejajar kanan dengan ..., FIRST NAME sejajar kanan dengan ..., CITIZEN ID sejajar kanan dengan ...",
-  "firstName": "...",
-  "lastName": "...",
-  "fullName": "...",
-  "dob": "...",
-  "sex": "...",
-  "nationality": "...",
-  "citizenId": "..."
+  "isValidKtp": true,
+  "reasoning": "",
+  "firstName": "",
+  "lastName": "",
+  "fullName": "",
+  "dob": "",
+  "sex": "",
+  "nationality": "",
+  "citizenId": ""
 }`;
 
   let lastError = null;
@@ -302,6 +314,17 @@ Tuliskan analisis singkat baris-per-baris Anda terlebih dahulu pada field "reaso
         else throw parseErr;
       }
 
+      if (parsed.isValidKtp === false) {
+        return {
+          success: false,
+          notKtp: true,
+          source: "gemini-ai",
+          modelUsed: model,
+          error: "NOT_KTP_IMAGE",
+          message: "Gambar yang diunggah tidak terdeteksi sebagai KTP IC FiveM.",
+        };
+      }
+
       const cleanField = (str) => {
         if (!str || typeof str !== "string") return "";
         return str
@@ -339,6 +362,17 @@ Tuliskan analisis singkat baris-per-baris Anda terlebih dahulu pada field "reaso
       let sex = (parsed.sex || "").toString().trim();
       if (/^m(?:ale)?$/i.test(sex)) sex = "Male";
       else if (/^f(?:emale)?$/i.test(sex)) sex = "Female";
+
+      if (!fullName && !citizenId && !parsed.dob) {
+        return {
+          success: false,
+          notKtp: true,
+          source: "gemini-ai",
+          modelUsed: model,
+          error: "NOT_KTP_IMAGE",
+          message: "Tidak ditemukan data KTP IC yang terbaca pada gambar.",
+        };
+      }
 
       return {
         success: true,
@@ -386,36 +420,38 @@ export async function scanStatusWithGemini(imageFileOrUrl, customKey = null) {
 
   const prompt = `Anda adalah mesin OCR Vision AI berspesialisasi tinggi untuk membaca HUD Status Karakter game GTA V / FiveM Roleplay.
 
-CARA BERPIKIR SEBELUM AUTO-FILL (WAJIB DIIKUTI):
-Perhatikan bahwa HUD FiveM memiliki 2 variasi tata letak umum:
-- Variasi Horizontal (2 Baris, Logo/Icon di sebelah KANAN teks):
-  * Baris atas: "#386 09:03 [logo jam] 174 [logo server] $100.336 [logo dompet] $360.587 [logo bank]"
-  * Baris bawah: "Roxwood Medic - Paramedic [logo koper] No Gang - Unaffiliated [logo perisai]"
-- Variasi Vertikal (3 Baris, Logo/Icon di sebelah KIRI teks):
-  * Baris 1: "[logo jam] 11:56 ..."
-  * Baris 2: "[logo koper] Civilian - Freelancer"
-  * Baris 3: "[logo perisai] No Gang - Unaffiliated"
+VERIFIKASI PERTAMA & LARANGAN KERAS HALUSINASI (WAJIB DIPATUHI):
+- Periksa dengan sangat teliti apakah gambar ini BENAR-BENAR menampilkan overlay HUD Status Karakter GTA V / FiveM yang memiliki teks terbaca (jam HUD HH:MM di dekat icon jam, status pekerjaan di dekat icon koper/tas, atau status afiliasi/gang di dekat icon perisai/shield).
+- Jika gambar ini BUKAN screenshot HUD Status FiveM (misalnya foto random, meme, foto orang, pemandangan, KTP, gambar polos, atau tidak ada teks HUD yang benar-benar terlihat di gambar), WAJIB set "isValidHud": false dan isi SEMUA field teks dengan string kosong ""!
+- DILARANG KERAS mengarang, menebak, mengisi nilai default, atau menyalin kata contoh apa pun jika teks tersebut TIDAK BENAR-BENAR TERTULIS di piksel gambar!
+- Jika hanya sebagian field yang tampak di gambar, isi HANYA field yang benar-benar terbaca dan biarkan field lainnya string kosong "".
 
-ATURAN EKSTRAKSI SUPER KETAT:
+PANDUAN TATA LETAK HUD FIVEM (HANYA JIKA isValidHud = true):
+HUD FiveM umumnya memiliki 2 tata letak:
+- Horizontal (2 baris, icon di sisi KANAN teks): baris atas berisi ID pemain, waktu HH:MM, ping/online, nominal dompet & bank; baris bawah berisi "<Pekerjaan> - <Jabatan>" [icon koper] lalu "<Afiliasi/Gang> - <Pangkat>" [icon perisai].
+- Vertikal (3 baris, icon di sisi KIRI teks): baris 1 berisi [icon jam] HH:MM; baris 2 berisi [icon koper] "<Pekerjaan> - <Jabatan>"; baris 3 berisi [icon perisai] "<Afiliasi/Gang> - <Pangkat>".
+
+ATURAN EKSTRAKSI KETAT:
 1. "time":
-   - Ambil HANYA waktu jam:menit format 24-jam HH:MM yang berdampingan dengan logo jam (contoh: "09:03" atau "11:56").
-   - Jangan tertukar dengan nomor ID pemain ("#386" atau "#1046") maupun angka kantong/ping ("174", "394").
-2. "jobStatus" (PEKERJAAN - JABATAN SAJA):
-   - Formatnya adalah "<Nama Pekerjaan> - <Jabatan>" yang berdampingan dengan logo koper/tas (contoh: "Roxwood Medic - Paramedic", "Civilian - Freelancer", "Police - Officer").
-   - PENTING: Jika setelah "<Nama Pekerjaan> - <Jabatan>" terdapat logo/icon (seperti kotak logo koper merah/abu-abu), ITU ADALAH BATAS AKHIR TEKS PEKERJAAN! BERHENTI DI SITU dan JANGAN PERNAH menyambungkan teks afiliasi/gang di sebelah kanannya ke dalam "jobStatus"!
-3. "gangAffiliation" (AFILIASI / GANG - JABATAN SAJA):
-   - Formatnya adalah "<Nama Gang atau No Gang> - <Pangkat atau Unaffiliated>" yang berdampingan dengan logo perisai/shield (contoh: "No Gang - Unaffiliated", atau nama kelompok/gang beserta jabatannya yang tampil di gambar).
-   - Berhenti tepat pada batas logo perisai, jangan masukkan karakter noise dari icon.
+   - Ambil HANYA waktu jam:menit format 24-jam HH:MM yang benar-benar terlihat berdampingan dengan icon jam (kosongkan "" jika tidak ada jam HUD).
+   - Jangan tertukar dengan nomor ID pemain (#angka) maupun angka ping/uang.
+2. "jobStatus":
+   - Baca persis teks pekerjaan & jabatan yang tertulis di samping icon koper/tas dalam format "<Pekerjaan> - <Jabatan>".
+   - Berhenti tepat pada batas icon koper! Jangan sambungkan teks afiliasi/gang ke dalam "jobStatus". Kosongkan "" jika tidak tertulis di gambar.
+3. "gangAffiliation":
+   - Baca persis teks afiliasi/gang & pangkat yang tertulis di samping icon perisai/shield dalam format "<Afiliasi/Gang> - <Pangkat>".
+   - Berhenti tepat pada batas icon perisai dan jangan masukkan karakter noise dari icon. Kosongkan "" jika tidak tertulis di gambar.
 
-Tuliskan analisis batas logo dan pembacaan Anda terlebih dahulu di field "reasoning", lalu isi JSON murni berikut:
+Tuliskan pengamatan faktual Anda pada field "reasoning", lalu kembalikan JSON murni:
 {
-  "reasoning": "Waktu di dekat logo jam adalah ...; Teks pekerjaan sebelum batas logo koper adalah ...; Teks afiliasi pada logo perisai adalah ...",
-  "time": "...",
-  "jobStatus": "...",
-  "gangAffiliation": "...",
-  "playerId": "...",
-  "cash": "...",
-  "bank": "..."
+  "isValidHud": true,
+  "reasoning": "",
+  "time": "",
+  "jobStatus": "",
+  "gangAffiliation": "",
+  "playerId": "",
+  "cash": "",
+  "bank": ""
 }`;
 
   let lastError = null;
@@ -472,14 +508,34 @@ Tuliskan analisis batas logo dan pembacaan Anda terlebih dahulu di field "reason
         else throw parseErr;
       }
 
+      if (parsed.isValidHud === false) {
+        return {
+          success: false,
+          notHud: true,
+          source: "gemini-ai",
+          modelUsed: model,
+          error: "NOT_HUD_IMAGE",
+          message: "Gambar yang diunggah tidak mengandung tampilan Status HUD FiveM.",
+        };
+      }
+
       let time = String(parsed.time || "").trim();
       const timeMatch = time.match(/([01]?[0-9]|2[0-3]):([0-5][0-9])/);
-      if (timeMatch) {
-        time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
-      }
+      time = timeMatch ? `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}` : "";
 
       let jobStatus = String(parsed.jobStatus || "").trim();
       let gangAffiliation = String(parsed.gangAffiliation || "").trim();
+
+      if (!time && !jobStatus && !gangAffiliation) {
+        return {
+          success: false,
+          notHud: true,
+          source: "gemini-ai",
+          modelUsed: model,
+          error: "NOT_HUD_IMAGE",
+          message: "Tidak ditemukan teks Status HUD (Jam, Pekerjaan, atau Gang) pada gambar.",
+        };
+      }
 
       return {
         success: true,
@@ -525,6 +581,10 @@ export async function scanCombinedEventWithGemini(imageFileOrUrl, customKey = nu
 
   const prompt = `Anda adalah mesin OCR Vision AI berspesialisasi tinggi untuk memverifikasi screenshot pendaftaran Event GTA V / FiveM Roleplay (memuat KTP Los Santos Identity dan HUD Status Karakter).
 
+LARANGAN KERAS HALUSINASI:
+- Periksa apakah gambar ini BENAR-BENAR menampilkan KTP IC dan/atau HUD Status Karakter GTA V / FiveM. Jika gambar ini foto random/meme/bukan screenshot FiveM, WAJIB set "isValidScreenshot": false dan kosongkan semua field dengan "".
+- Baca HANYA teks yang benar-benar terlihat jelas pada gambar. Jika suatu data tidak terlihat di gambar, isi dengan string kosong "". JANGAN PERNAH mengarang atau menyalin contoh format!
+
 CARA BERPIKIR SEBELUM AUTO-FILL (WAJIB DIIKUTI):
 1. KTP IC (BACA BARIS YANG SEJAJAR LURUS KIRI KE KANAN):
    - "LAST NAME" di kiri -> baca kata yang sejajar di kanannya ("lastName").
@@ -533,23 +593,24 @@ CARA BERPIKIR SEBELUM AUTO-FILL (WAJIB DIIKUTI):
    - "CITIZEN ID" di kiri -> baca kode alfanumerik yang sejajar di kanannya ("citizenId"). Bedakan angka 0 vs huruf O, angka 9 vs S/P, angka 1 vs I. Abaikan tanda tangan sambung di bawah kartu!
    - Ambil juga "dob", "sex" ("MALE" / "FEMALE"), dan "nationality" jika tampak.
 2. HUD STATUS KARAKTER:
-   - "dateTime": Tanggal dan/atau jam pada HUD di dekat logo jam (contoh: "20/09/2026 - 11:12" atau "09:03").
-   - "jobStatus": HANYA "<Nama Pekerjaan> - <Jabatan>" pada logo koper (contoh: "Civilian - Freelancer", "Roxwood Medic - Paramedic"). Berhenti tepat pada batas logo koper, jangan sambungkan dengan teks afiliasi/gang!
-   - "gangStatus": HANYA "<Nama Gang atau No Gang> - <Jabatan atau Unaffiliated>" pada logo perisai (contoh: "No Gang - Unaffiliated").
+   - "dateTime": Tanggal dan/atau jam HH:MM pada HUD di dekat icon jam jika tampak.
+   - "jobStatus": HANYA "<Nama Pekerjaan> - <Jabatan>" pada icon koper. Berhenti tepat pada batas icon koper, jangan sambungkan dengan teks afiliasi/gang!
+   - "gangStatus": HANYA "<Afiliasi/Gang> - <Pangkat>" pada icon perisai.
 
 Tuliskan penalaran singkat pada field "reasoning" terlebih dahulu, lalu keluarkan JSON murni:
 {
-  "reasoning": "...",
-  "firstName": "...",
-  "lastName": "...",
-  "fullName": "...",
-  "dob": "...",
-  "sex": "...",
-  "nationality": "...",
-  "citizenId": "...",
-  "dateTime": "...",
-  "jobStatus": "...",
-  "gangStatus": "..."
+  "isValidScreenshot": true,
+  "reasoning": "",
+  "firstName": "",
+  "lastName": "",
+  "fullName": "",
+  "dob": "",
+  "sex": "",
+  "nationality": "",
+  "citizenId": "",
+  "dateTime": "",
+  "jobStatus": "",
+  "gangStatus": ""
 }`;
 
   let lastError = null;
@@ -602,6 +663,17 @@ Tuliskan penalaran singkat pada field "reasoning" terlebih dahulu, lalu keluarka
         else throw parseErr;
       }
 
+      if (parsed.isValidScreenshot === false) {
+        return {
+          success: false,
+          notEventScreenshot: true,
+          source: "gemini-ai",
+          modelUsed: model,
+          error: "NOT_EVENT_SCREENSHOT",
+          message: "Gambar tidak terdeteksi sebagai screenshot KTP / HUD Status FiveM.",
+        };
+      }
+
       const firstName = String(parsed.firstName || "").trim().toUpperCase();
       const lastName = String(parsed.lastName || "").trim().toUpperCase();
       const fullName = (firstName && lastName ? `${firstName} ${lastName}` : String(parsed.fullName || "")).trim().toUpperCase();
@@ -610,6 +682,20 @@ Tuliskan penalaran singkat pada field "reasoning" terlebih dahulu, lalu keluarka
         .toUpperCase()
         .replace(/^(?:#|CITIZEN\s*ID|ID|NIK)[:\s-]*/i, "")
         .replace(/[^A-Z0-9]/g, "");
+      const dateTime = String(parsed.dateTime || "").trim();
+      const jobStatus = String(parsed.jobStatus || "").trim();
+      const gangStatus = String(parsed.gangStatus || "").trim();
+
+      if (!fullName && !citizenId && !dateTime && !jobStatus && !gangStatus) {
+        return {
+          success: false,
+          notEventScreenshot: true,
+          source: "gemini-ai",
+          modelUsed: model,
+          error: "NOT_EVENT_SCREENSHOT",
+          message: "Tidak ditemukan data KTP maupun HUD Status pada gambar.",
+        };
+      }
 
       return {
         success: true,
@@ -623,9 +709,9 @@ Tuliskan penalaran singkat pada field "reasoning" terlebih dahulu, lalu keluarka
           sex: String(parsed.sex || "").trim().toUpperCase(),
           nationality: String(parsed.nationality || "").trim().toUpperCase(),
           citizenId,
-          dateTime: String(parsed.dateTime || "").trim(),
-          jobStatus: String(parsed.jobStatus || "").trim(),
-          gangStatus: String(parsed.gangStatus || "").trim(),
+          dateTime,
+          jobStatus,
+          gangStatus,
         },
       };
     } catch (err) {
