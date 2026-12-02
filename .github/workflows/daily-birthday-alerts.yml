@@ -2,8 +2,8 @@ name: Ucapan Ulang Tahun Anggota LSM PPS
 
 on:
   schedule:
-    # 17:00 UTC = 00:00 WIB setiap hari
-    - cron: '0 17 * * *'
+    # 17:07 UTC = 00:07 WIB (cadangan non-padat; pemicu utama 00:00 WIB berjalan via Netlify Scheduled Function)
+    - cron: '7 17 * * *'
   workflow_dispatch:
     inputs:
       target_date:

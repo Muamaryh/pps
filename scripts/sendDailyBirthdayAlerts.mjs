@@ -4,6 +4,7 @@
 // Zero external dependencies (Node 20+ native fetch). Public-safe (no /admin links).
 // ==========================================================================
 
+import { fileURLToPath } from "node:url";
 import { parseMemberDob } from "../src/utils/memberBirthday.js";
 
 const MEMBERS_PROJECT_ID = "pendaftaran-paps";
@@ -193,10 +194,19 @@ async function postEmbedToDiscord(webhookUrl, embed) {
   }
 }
 
-async function main() {
-  const forceRun = String(process.env.FORCE_RUN || "").toLowerCase() === "true";
-  const dryRun = String(process.env.DRY_RUN || "").toLowerCase() === "true";
-  const targetDateEnv = String(process.env.TARGET_DATE || "").trim();
+export async function runDailyBirthdayAlerts(options = {}) {
+  const forceRun =
+    typeof options.forceRun === "boolean"
+      ? options.forceRun
+      : String(process.env.FORCE_RUN || "").toLowerCase() === "true";
+  const dryRun =
+    typeof options.dryRun === "boolean"
+      ? options.dryRun
+      : String(process.env.DRY_RUN || "").toLowerCase() === "true";
+  const targetDateEnv =
+    typeof options.targetDate === "string"
+      ? options.targetDate.trim()
+      : String(process.env.TARGET_DATE || "").trim();
   const todayInfo = getWibToday(targetDateEnv);
 
   console.log(
@@ -273,9 +283,15 @@ async function main() {
   if (!targetDateEnv) {
     await saveLastBirthdaySentDate(todayInfo.dateKey);
   }
+  return { sent: true, count: matches.length, dateKey: todayInfo.dateKey };
 }
 
-main().catch((err) => {
-  console.error("[Birthday Bot] Fatal error:", err);
-  process.exit(1);
-});
+const isDirectExecution =
+  process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+
+if (isDirectExecution) {
+  runDailyBirthdayAlerts().catch((err) => {
+    console.error("[Birthday Bot] Fatal error:", err);
+    process.exit(1);
+  });
+}
