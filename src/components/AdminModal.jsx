@@ -727,6 +727,15 @@ export default function AdminModal({
     subMembers: [],
   });
 
+  // Tab Dokumentasi: Search, Collapsible Cards & Bulk Link HD Modal
+  const [gallerySearchQuery, setGallerySearchQuery] = useState("");
+  const [expandedGalleryIndices, setExpandedGalleryIndices] = useState(() => new Set([0]));
+  const [bulkPhotoLinkModal, setBulkPhotoLinkModal] = useState({
+    isOpen: false,
+    galleryIndex: null,
+    rawInput: "",
+  });
+
   const [memberTabSubView, setMemberTabSubView] = useState("members"); // 'members' | 'external_jasra'
   const [editingExternalJasra, setEditingExternalJasra] = useState(null);
   const [isScanningExternalOcr, setIsScanningExternalOcr] = useState(false);
@@ -3576,31 +3585,110 @@ export default function AdminModal({
   }
 
   // Gallery Management
+  function formatTodayIndonesianDate(dateObj = new Date()) {
+    const days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jum'at", "Sabtu"];
+    const months = [
+      "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+      "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+    ];
+    return `${days[dateObj.getDay()]}, ${dateObj.getDate()} ${months[dateObj.getMonth()]} ${dateObj.getFullYear()}`;
+  }
+
+  function parseBulkPhotoUrls(rawText, existingPhotos = []) {
+    const existingSet = new Set(
+      (existingPhotos || []).map((u) => String(u || "").trim())
+    );
+    const seen = new Set();
+    const validUrls = [];
+    let duplicateCount = 0;
+    let invalidCount = 0;
+
+    const tokens = String(rawText || "")
+      .split(/[\r\n\s,]+/)
+      .map((s) => s.trim().replace(/^[<("']+|[>)"']+$/g, ""))
+      .filter(Boolean);
+
+    for (const token of tokens) {
+      if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(token)) {
+        invalidCount++;
+        continue;
+      }
+      if (existingSet.has(token) || seen.has(token)) {
+        duplicateCount++;
+        continue;
+      }
+      seen.add(token);
+      validUrls.push(token);
+    }
+
+    return { validUrls, duplicateCount, invalidCount };
+  }
+
+  function handleToggleGalleryCard(index) {
+    setExpandedGalleryIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
+  }
+
   function handleAddGallery() {
+    const todayDate = formatTodayIndonesianDate();
     setFormData((prev) => ({
       ...prev,
       gallery: [
         {
-          title: "Judul Kegiatan Baru",
-          desc: "Keterangan dokumentasi kegiatan.",
-          date: "Sabtu, 17 Oktober 2026",
-          location: "SS Area",
+          title: "",
+          desc: "",
+          date: todayDate,
+          location: "",
           photo: "",
-          photos: []
+          photos: [],
         },
-        ...prev.gallery
-      ]
+        ...(prev.gallery || []),
+      ],
     }));
-    onShowToast("Baris dokumentasi baru ditambahkan di paling atas", "info");
+    setGallerySearchQuery("");
+    setExpandedGalleryIndices((prev) => {
+      const shifted = new Set([0]);
+      prev.forEach((i) => shifted.add(i + 1));
+      return shifted;
+    });
+    onShowToast("Album kegiatan baru siap diisi di paling atas!", "info");
   }
 
   function handleRemoveGallery(index) {
-    setFormData((prev) => {
-      const newGal = [...prev.gallery];
-      newGal.splice(index, 1);
-      return { ...prev, gallery: newGal };
+    const targetItem = formData?.gallery?.[index];
+    const photoCount = targetItem ? getGalleryItemPhotos(targetItem).length : 0;
+    const label = targetItem?.title?.trim() || `Kegiatan #${(formData?.gallery?.length || 1) - index}`;
+    setConfirmModal({
+      isOpen: true,
+      title: "Hapus Album Dokumentasi?",
+      message: `Hapus "${label}" (${photoCount} foto) dari daftar dokumentasi? Perubahan baru berlaku permanen setelah klik Simpan Perubahan.`,
+      confirmText: "Ya, Hapus Album",
+      cancelText: "Batal",
+      variant: "danger",
+      onConfirm: () => {
+        setFormData((prev) => {
+          const newGal = [...prev.gallery];
+          newGal.splice(index, 1);
+          return { ...prev, gallery: newGal };
+        });
+        setExpandedGalleryIndices((prev) => {
+          const next = new Set();
+          prev.forEach((i) => {
+            if (i < index) next.add(i);
+            else if (i > index) next.add(i - 1);
+          });
+          return next;
+        });
+        onShowToast(`Album "${label}" dihapus dari daftar.`, "info");
+      },
     });
-    onShowToast("Dokumentasi dihapus dari daftar", "info");
   }
 
   function handleGalleryChange(index, field, value) {
@@ -3643,28 +3731,54 @@ export default function AdminModal({
   }
 
   function handleAddGalleryPhotoUrl(index) {
-    const rawUrl = window.prompt("Tempel URL gambar (misal link Discord, Imgur, PostImages, dll) untuk kualitas 100% tanpa kompresi:");
-    if (!rawUrl || !rawUrl.trim()) return;
-    const cleanUrl = rawUrl.trim();
-    if (!/^https?:\/\//i.test(cleanUrl)) {
-      onShowToast("URL harus diawali dengan http:// atau https://", "error");
+    setBulkPhotoLinkModal({
+      isOpen: true,
+      galleryIndex: index,
+      rawInput: "",
+    });
+  }
+
+  function handleConfirmBulkPhotoUrls(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const targetIdx = bulkPhotoLinkModal.galleryIndex;
+    if (targetIdx === null || targetIdx === undefined) return;
+    const currentItem = formData?.gallery?.[targetIdx];
+    const currentPhotos = currentItem ? getGalleryItemPhotos(currentItem) : [];
+    const { validUrls, duplicateCount, invalidCount } = parseBulkPhotoUrls(
+      bulkPhotoLinkModal.rawInput,
+      currentPhotos
+    );
+
+    if (validUrls.length === 0) {
+      if (duplicateCount > 0 && invalidCount === 0) {
+        onShowToast("Semua link yang ditempel sudah ada di album ini.", "info");
+      } else {
+        onShowToast("Belum ada link gambar valid. Pastikan URL diawali http:// atau https://", "error");
+      }
       return;
     }
+
     setFormData((prev) => {
       const newGal = [...prev.gallery];
-      const item = { ...newGal[index] };
+      const item = { ...newGal[targetIdx] };
       const existingPhotos = Array.isArray(item.photos) && item.photos.length > 0
         ? [...item.photos]
         : item.photo
         ? [item.photo]
         : [];
-      existingPhotos.push(cleanUrl);
-      item.photos = existingPhotos;
-      item.photo = existingPhotos[0];
-      newGal[index] = item;
+      const merged = [...existingPhotos, ...validUrls];
+      item.photos = merged;
+      item.photo = merged[0];
+      newGal[targetIdx] = item;
       return { ...prev, gallery: newGal };
     });
-    onShowToast("Link foto HD (tanpa kompresi) berhasil ditambahkan!", "success");
+
+    setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" });
+    const skippedNotes = [];
+    if (duplicateCount > 0) skippedNotes.push(`${duplicateCount} duplikat`);
+    if (invalidCount > 0) skippedNotes.push(`${invalidCount} tidak valid`);
+    const suffix = skippedNotes.length > 0 ? ` (${skippedNotes.join(", ")} dilewati)` : "";
+    onShowToast(`${validUrls.length} link foto HD berhasil ditambahkan${suffix}!`, "success");
   }
 
   function handleRemoveGalleryPhoto(galleryIdx, photoIdx) {
@@ -5694,164 +5808,341 @@ export default function AdminModal({
               )}
 
               {/* Tab 4: Gallery */}
-              {activeTab === "gallery" && (
-                <div className="flex flex-col gap-3.5">
-                  <div className="flex justify-between items-center">
-                    <span className="font-heading font-black text-xs uppercase text-slate-800 dark:text-slate-200">
-                      Total: {formData.gallery?.length || 0} Dokumentasi
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleAddGallery}
-                      className="btn text-xs py-1.5 px-3 bg-[#FACC15] text-[#111827] border border-black/20 dark:border-white/15 shadow-xs"
-                    >
-                      <Plus size={14} className="text-[#DC2626]" />
-                      <span>Tambah Foto</span>
-                    </button>
-                  </div>
+              {activeTab === "gallery" && (() => {
+                const allGallery = Array.isArray(formData.gallery) ? formData.gallery : [];
+                const totalGalleryPhotos = allGallery.reduce(
+                  (sum, g) => sum + getGalleryItemPhotos(g).length,
+                  0
+                );
+                const q = gallerySearchQuery.trim().toLowerCase();
+                const filteredEntries = allGallery
+                  .map((item, idx) => ({ item, idx }))
+                  .filter(({ item }) => {
+                    if (!q) return true;
+                    return (
+                      String(item.title || "").toLowerCase().includes(q) ||
+                      String(item.location || "").toLowerCase().includes(q) ||
+                      String(item.date || "").toLowerCase().includes(q) ||
+                      String(item.desc || "").toLowerCase().includes(q)
+                    );
+                  });
 
-                  <div className="flex flex-col gap-3">
-                    {formData.gallery?.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="card-brutal p-3.5 bg-[var(--card-bg)] border border-black/15 dark:border-white/10 flex flex-col gap-2.5"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="card-label text-[11px] text-slate-700 dark:text-slate-300">
-                            Dokumentasi #{formData.gallery.length - idx}
+                return (
+                  <div className="flex flex-col gap-3.5">
+                    {/* Top Header & Quick Search Bar */}
+                    <div className="p-3 sm:p-3.5 rounded-xl bg-slate-50 dark:bg-[#171A24] border border-black/15 dark:border-white/10 flex flex-col gap-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div>
+                          <span className="font-heading font-black text-xs uppercase text-slate-900 dark:text-slate-100 block">
+                            Arsip Dokumentasi Kegiatan ({allGallery.length} Album • {totalGalleryPhotos} Foto)
                           </span>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                            Klik <strong>Tambah Kegiatan Baru</strong> untuk membuat album baru, atau klik kartu album di bawah untuk mengedit.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleAddGallery}
+                          className="btn text-xs py-2 px-3.5 bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] border border-black/25 shadow-xs font-heading font-black flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <Plus size={14} className="text-[#DC2626]" />
+                          <span>Tambah Kegiatan Baru</span>
+                        </button>
+                      </div>
+
+                      <div className="relative">
+                        <Search
+                          size={14}
+                          className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                        />
+                        <input
+                          type="text"
+                          value={gallerySearchQuery}
+                          onChange={(e) => setGallerySearchQuery(e.target.value)}
+                          placeholder="Cari judul kegiatan, lokasi, atau tanggal..."
+                          className="input-field w-full pl-8 pr-8 py-1.5 text-xs bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 rounded-lg"
+                        />
+                        {gallerySearchQuery && (
                           <button
                             type="button"
-                            onClick={() => handleRemoveGallery(idx)}
-                            className="btn btn-secondary text-xs py-1 px-2 border border-black/20 dark:border-white/15 text-[#DC2626] dark:text-red-400 hover:bg-[#DC2626] hover:text-white"
+                            onClick={() => setGallerySearchQuery("")}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                            title="Bersihkan pencarian"
                           >
-                            <Trash2 size={12} />
-                            <span>Hapus</span>
+                            <X size={13} />
                           </button>
-                        </div>
+                        )}
+                      </div>
+                    </div>
 
-                        <div>
-                          <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                            Judul Kegiatan
-                          </label>
-                          <input
-                            type="text"
-                            value={item.title || ""}
-                            onChange={(e) => handleGalleryChange(idx, "title", e.target.value)}
-                            className="input-field w-full text-xs font-bold py-1.5 bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10"
-                          />
-                        </div>
+                    {/* Album List */}
+                    {filteredEntries.length === 0 ? (
+                      <div className="card-brutal p-8 bg-[var(--card-bg)] border border-dashed border-black/25 dark:border-white/15 text-center">
+                        <Camera size={28} className="mx-auto text-slate-400 mb-2" />
+                        <p className="font-heading font-black text-xs uppercase text-slate-700 dark:text-slate-300">
+                          {q ? "Album tidak ditemukan" : "Belum ada dokumentasi kegiatan"}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                          {q
+                            ? "Coba kata kunci lain atau bersihkan kotak pencarian."
+                            : "Klik tombol \"Tambah Kegiatan Baru\" di atas untuk mulai membuat album pertama."}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2.5">
+                        {filteredEntries.map(({ item, idx }) => {
+                          const photos = getGalleryItemPhotos(item);
+                          const coverPhoto = photos[0] || "";
+                          const isExpanded = expandedGalleryIndices.has(idx);
+                          const albumNumber = allGallery.length - idx;
+                          const hasTitle = Boolean(item.title && item.title.trim());
 
-                        <div>
-                          <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                            Keterangan Kegiatan
-                          </label>
-                          <textarea
-                            rows={5}
-                            placeholder="Tulis keterangan kegiatan di sini (tekan Enter untuk baris baru)..."
-                            value={item.desc || ""}
-                            onChange={(e) => handleGalleryChange(idx, "desc", e.target.value)}
-                            className="input-field w-full text-xs py-2 bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 leading-relaxed"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                            Waktu Kegiatan (Pilih / Format Tanggal)
-                          </label>
-                          <BrutalistDatePicker
-                            value={item.date || ""}
-                            onChange={(val) => handleGalleryChange(idx, "date", val)}
-                            placeholder="Contoh: Kamis, 15 Oktober 2026"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                            Tempat Kegiatan
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="Contoh: SS Area / Sandy Shores Park"
-                            value={item.location || ""}
-                            onChange={(e) => handleGalleryChange(idx, "location", e.target.value)}
-                            className="input-field w-full text-xs font-bold py-1.5 bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10"
-                          />
-                        </div>
-
-                        <div>
-                          <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
-                            <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300">
-                              Foto Dokumentasi ({getGalleryItemPhotos(item).length} Foto){" "}
-                              <span className="text-slate-500 dark:text-slate-400 font-normal">
-                                (Maks. 2 MB/foto)
-                              </span>
-                            </label>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <label className="cursor-pointer text-[10px] font-heading font-black py-1 px-2 rounded bg-[#FACC15] text-[#111827] border border-black/20 dark:border-white/15 shadow-xs hover:bg-[#EAB308] flex items-center gap-1 active:translate-x-0.5">
-                                <Plus size={12} className="text-[#DC2626]" />
-                                <span>+ Unggah File</span>
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  multiple
-                                  onChange={(e) => {
-                                    if (e.target.files) {
-                                      Array.from(e.target.files).forEach((f) => handleAddGalleryPhoto(idx, f));
-                                    }
-                                    e.target.value = "";
-                                  }}
-                                  className="hidden"
-                                />
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => handleAddGalleryPhotoUrl(idx)}
-                                className="cursor-pointer text-[10px] font-heading font-black py-1 px-2 rounded bg-white dark:bg-[#161822] text-[#111827] dark:text-slate-200 border border-black/20 dark:border-white/15 dark:border-slate-500 shadow-xs hover:bg-slate-100 flex items-center gap-1 active:translate-x-0.5"
-                                title="Tempel link URL gambar langsung (Discord / Imgur / Web) dengan kualitas 100% tanpa kompresi"
+                          return (
+                            <div
+                              key={idx}
+                              className={`card-brutal bg-[var(--card-bg)] border transition-colors overflow-hidden ${
+                                isExpanded
+                                  ? "border-amber-500/70 dark:border-[#FACC15]/50 shadow-sm"
+                                  : "border-black/15 dark:border-white/10 hover:border-black/30 dark:hover:border-white/25"
+                              }`}
+                            >
+                              {/* Collapsible Header Bar */}
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => handleToggleGalleryCard(idx)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    handleToggleGalleryCard(idx);
+                                  }
+                                }}
+                                className="p-3 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-slate-50/80 dark:hover:bg-white/[0.03] transition-colors"
                               >
-                                <ExternalLink size={12} className="text-blue-600" />
-                                <span>+ Link HD (Tanpa Kompresi)</span>
-                              </button>
-                            </div>
-                          </div>
+                                <div className="flex items-center gap-3 min-w-0 flex-1">
+                                  {/* Cover Thumbnail */}
+                                  <div className="w-11 h-11 rounded-lg overflow-hidden border border-black/15 dark:border-white/15 bg-slate-100 dark:bg-[#1B1E29] shrink-0 flex items-center justify-center">
+                                    {coverPhoto ? (
+                                      <img
+                                        src={coverPhoto}
+                                        alt=""
+                                        loading="lazy"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <Camera size={16} className="text-slate-400" />
+                                    )}
+                                  </div>
 
-                          {/* Thumbnails of All Photos in this event */}
-                          {getGalleryItemPhotos(item).length > 0 ? (
-                            <div className="flex flex-wrap items-center gap-2 p-2 bg-slate-100 dark:bg-[#1C1F2A] rounded border border-black/15 dark:border-white/10">
-                              {getGalleryItemPhotos(item).map((p, pIdx) => (
-                                <div
-                                  key={pIdx}
-                                  className="relative group w-16 h-14 rounded overflow-hidden border border-black/15 dark:border-white/10 shrink-0 bg-black"
-                                >
-                                  <img src={p} alt="" className="w-full h-full object-cover" />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-[10px] font-mono font-black text-slate-700 dark:text-slate-300 shrink-0">
+                                        #{albumNumber}
+                                      </span>
+                                      <h4
+                                        className={`font-heading font-black text-xs sm:text-sm truncate ${
+                                          hasTitle
+                                            ? "text-slate-900 dark:text-slate-100"
+                                            : "text-amber-700 dark:text-[#FACC15] italic"
+                                        }`}
+                                      >
+                                        {hasTitle ? item.title : "Kegiatan Baru (Belum diberi judul)"}
+                                      </h4>
+                                    </div>
+                                    <div className="flex items-center gap-2 flex-wrap mt-1 text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                      <span>{item.date || "Tanggal belum diisi"}</span>
+                                      {item.location && (
+                                        <>
+                                          <span>•</span>
+                                          <span className="truncate max-w-[160px]">{item.location}</span>
+                                        </>
+                                      )}
+                                      <span>•</span>
+                                      <span
+                                        className={`font-bold ${
+                                          photos.length > 0
+                                            ? "text-emerald-700 dark:text-emerald-400"
+                                            : "text-rose-600 dark:text-rose-400"
+                                        }`}
+                                      >
+                                        {photos.length > 0 ? `${photos.length} Foto` : "Belum ada foto"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
                                   <button
                                     type="button"
-                                    onClick={() => handleRemoveGalleryPhoto(idx, pIdx)}
-                                    className="absolute inset-0 bg-red-600/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                                    title="Hapus foto ini"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleToggleGalleryCard(idx);
+                                    }}
+                                    className="btn btn-secondary text-[11px] py-1 px-2.5 border border-black/15 dark:border-white/15 flex items-center gap-1 cursor-pointer"
                                   >
-                                    <Trash2 size={13} />
+                                    <Edit2 size={11} />
+                                    <span className="hidden sm:inline">{isExpanded ? "Tutup" : "Edit"}</span>
+                                    <ChevronDown
+                                      size={12}
+                                      className={`transition-transform duration-200 ${
+                                        isExpanded ? "rotate-180" : ""
+                                      }`}
+                                    />
                                   </button>
-                                  {pIdx === 0 && (
-                                    <span className="absolute bottom-0 inset-x-0 bg-black/80 text-[8px] text-[#FACC15] text-center font-bold">
-                                      Sampul
-                                    </span>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRemoveGallery(idx);
+                                    }}
+                                    className="btn btn-secondary text-[11px] py-1 px-2 border border-black/15 dark:border-white/15 text-[#DC2626] dark:text-red-400 hover:bg-[#DC2626] hover:text-white cursor-pointer"
+                                    title="Hapus album dokumentasi ini"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
                                 </div>
-                              ))}
+                              </div>
+
+                              {/* Expanded Form Body */}
+                              {isExpanded && (
+                                <div className="p-3.5 pt-3 border-t border-black/10 dark:border-white/10 flex flex-col gap-3 bg-slate-50/40 dark:bg-[#141720]/60">
+                                  {/* 1. Judul Kegiatan */}
+                                  <div>
+                                    <label className="text-[10px] font-heading font-bold uppercase text-slate-700 dark:text-slate-300 block mb-1">
+                                      Judul Kegiatan
+                                    </label>
+                                    <input
+                                      type="text"
+                                      placeholder="Contoh: Bagi-Bagi MBG Jum'at Berkah Bersama Warga"
+                                      value={item.title || ""}
+                                      onChange={(e) => handleGalleryChange(idx, "title", e.target.value)}
+                                      className="input-field w-full text-xs font-bold py-2 bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10"
+                                    />
+                                  </div>
+
+                                  {/* 2. Waktu & Tempat Kegiatan (Side-by-Side) */}
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                      <label className="text-[10px] font-heading font-bold uppercase text-slate-700 dark:text-slate-300 block mb-1">
+                                        Waktu Kegiatan
+                                      </label>
+                                      <BrutalistDatePicker
+                                        value={item.date || ""}
+                                        onChange={(val) => handleGalleryChange(idx, "date", val)}
+                                        placeholder={`Contoh: ${formatTodayIndonesianDate()}`}
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className="text-[10px] font-heading font-bold uppercase text-slate-700 dark:text-slate-300 block mb-1">
+                                        Tempat Kegiatan
+                                      </label>
+                                      <input
+                                        type="text"
+                                        placeholder="Contoh: SS Area / Sandy Shores Park"
+                                        value={item.location || ""}
+                                        onChange={(e) => handleGalleryChange(idx, "location", e.target.value)}
+                                        className="input-field w-full text-xs font-bold py-2 bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  {/* 3. Keterangan Kegiatan */}
+                                  <div>
+                                    <label className="text-[10px] font-heading font-bold uppercase text-slate-700 dark:text-slate-300 block mb-1">
+                                      Keterangan Kegiatan
+                                    </label>
+                                    <textarea
+                                      rows={4}
+                                      placeholder="Ceritakan ringkas jalannya kegiatan, pihak terlibat, atau hasil utamanya (tekan Enter untuk baris baru)..."
+                                      value={item.desc || ""}
+                                      onChange={(e) => handleGalleryChange(idx, "desc", e.target.value)}
+                                      className="input-field w-full text-xs py-2 bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 leading-relaxed"
+                                    />
+                                  </div>
+
+                                  {/* 4. Foto Dokumentasi */}
+                                  <div>
+                                    <div className="flex items-start sm:items-center justify-between gap-2 flex-wrap mb-2">
+                                      <div>
+                                        <label className="text-[10px] font-heading font-bold uppercase text-slate-700 dark:text-slate-300 block">
+                                          Foto Dokumentasi ({photos.length} Foto)
+                                        </label>
+                                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                          Foto pertama otomatis jadi sampul. Upload file maks. 2 MB/foto atau tempel banyak Link HD sekaligus.
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <label className="cursor-pointer text-[10px] font-heading font-black py-1.5 px-2.5 rounded-lg bg-[#FACC15] text-[#111827] border border-black/25 shadow-xs hover:bg-[#EAB308] flex items-center gap-1.5 active:translate-x-0.5">
+                                          <Upload size={12} className="text-[#DC2626]" />
+                                          <span>Unggah File</span>
+                                          <input
+                                            type="file"
+                                            accept="image/*"
+                                            multiple
+                                            onChange={(e) => {
+                                              if (e.target.files) {
+                                                Array.from(e.target.files).forEach((f) => handleAddGalleryPhoto(idx, f));
+                                              }
+                                              e.target.value = "";
+                                            }}
+                                            className="hidden"
+                                          />
+                                        </label>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAddGalleryPhotoUrl(idx)}
+                                          className="cursor-pointer text-[10px] font-heading font-black py-1.5 px-2.5 rounded-lg bg-white dark:bg-[#1E2230] text-[#111827] dark:text-slate-100 border border-black/20 dark:border-white/20 shadow-xs hover:bg-slate-100 dark:hover:bg-[#282D3E] flex items-center gap-1.5 active:translate-x-0.5"
+                                          title="Tempel 1 atau banyak link URL gambar HD sekaligus (Discord / Imgur / PostImages)"
+                                        >
+                                          <ExternalLink size={12} className="text-blue-600 dark:text-blue-400" />
+                                          <span>+ Tambah Link HD</span>
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {/* Thumbnails of All Photos in this event */}
+                                    {photos.length > 0 ? (
+                                      <div className="flex flex-wrap items-center gap-2 p-2.5 bg-slate-100 dark:bg-[#1C1F2A] rounded-lg border border-black/15 dark:border-white/10">
+                                        {photos.map((p, pIdx) => (
+                                          <div
+                                            key={pIdx}
+                                            className="relative group w-16 h-14 rounded-md overflow-hidden border border-black/15 dark:border-white/15 shrink-0 bg-black"
+                                          >
+                                            <img src={p} alt="" loading="lazy" className="w-full h-full object-cover" />
+                                            <button
+                                              type="button"
+                                              onClick={() => handleRemoveGalleryPhoto(idx, pIdx)}
+                                              className="absolute inset-0 bg-red-600/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                                              title="Hapus foto ini"
+                                            >
+                                              <Trash2 size={13} />
+                                            </button>
+                                            {pIdx === 0 && (
+                                              <span className="absolute bottom-0 inset-x-0 bg-black/80 text-[8px] text-[#FACC15] text-center font-bold py-0.5">
+                                                Sampul
+                                              </span>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <div className="p-3.5 bg-white dark:bg-[#1A1D26] border border-dashed border-black/25 dark:border-white/20 rounded-lg text-center text-[11px] text-slate-500 dark:text-slate-400">
+                                        Belum ada foto di album ini. Gunakan tombol <strong>Unggah File</strong> (maks. 2 MB/foto) atau{" "}
+                                        <strong>+ Tambah Link HD</strong> untuk menempel banyak link sekaligus.
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                          ) : (
-                            <div className="p-3 bg-slate-50 dark:bg-[#1A1D26] border border-dashed border-black/30 dark:border-white/20 rounded text-center text-xs text-slate-500">
-                              Belum ada foto kegiatan. Klik tombol <strong>"+ Tambah Foto"</strong> di atas untuk mengunggah.
-                            </div>
-                          )}
-                        </div>
+                          );
+                        })}
                       </div>
-                    ))}
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Tab: Kotak Masuk Pengajuan (Lapak UMKM & Request Meeting) */}
               {activeTab === "submissions" && (
@@ -11551,6 +11842,181 @@ export default function AdminModal({
           </div>
         </div>
       )}
+
+      {/* Modal Dialog: Tambah Banyak Link Foto HD Sekaligus (Tab Dokumentasi) */}
+      {bulkPhotoLinkModal.isOpen && (() => {
+        const targetAlbum =
+          bulkPhotoLinkModal.galleryIndex !== null
+            ? formData?.gallery?.[bulkPhotoLinkModal.galleryIndex]
+            : null;
+        const existingAlbumPhotos = targetAlbum ? getGalleryItemPhotos(targetAlbum) : [];
+        const parsedPreview = parseBulkPhotoUrls(
+          bulkPhotoLinkModal.rawInput,
+          existingAlbumPhotos
+        );
+        const targetTitle =
+          targetAlbum?.title?.trim() ||
+          `Album Baru #${(formData?.gallery?.length || 1) - (bulkPhotoLinkModal.galleryIndex ?? 0)}`;
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() =>
+              setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" })
+            }
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" });
+              }
+            }}
+            className="fixed inset-0 z-[130] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="p-4 sm:p-6 bg-white dark:bg-[#1E212B] border border-black/20 dark:border-white/15 max-w-xl w-full rounded-2xl overflow-hidden flex flex-col gap-4 shadow-2xl max-h-[90vh] overflow-y-auto select-text"
+            >
+              {/* Header Modal */}
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-black/15 dark:border-white/10">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#FACC15] text-[#111827] border border-yellow-500/80 flex items-center justify-center shrink-0 shadow-xs">
+                    <ExternalLink size={18} className="text-[#DC2626]" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
+                      Tambah Link Foto HD (Bisa Banyak Sekaligus)
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                      Album: {targetTitle}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" })
+                  }
+                  className="w-8 h-8 rounded-lg border border-black/15 dark:border-white/10 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                  title="Tutup (Esc)"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Form Paste Multi-Link */}
+              <form onSubmit={handleConfirmBulkPhotoUrls} className="flex flex-col gap-3.5">
+                <div>
+                  <label className="block text-[11px] font-heading font-black uppercase text-slate-700 dark:text-slate-300 mb-1">
+                    Tempel 1 atau Banyak URL Gambar (Discord, Imgur, PostImages, dll)
+                  </label>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
+                    Pisahkan dengan baris baru (Enter), spasi, atau koma. Semua link valid otomatis masuk sekaligus tanpa kompresi dan tanpa membebani database.
+                  </p>
+                  <textarea
+                    rows={6}
+                    autoFocus
+                    value={bulkPhotoLinkModal.rawInput}
+                    onChange={(e) =>
+                      setBulkPhotoLinkModal((prev) => ({
+                        ...prev,
+                        rawInput: e.target.value,
+                      }))
+                    }
+                    placeholder={
+                      "https://cdn.discordapp.com/attachments/.../foto1.png\nhttps://i.imgur.com/contoh2.jpg\nhttps://i.postimg.cc/contoh3.webp"
+                    }
+                    className="input-field w-full p-3 text-xs font-mono bg-slate-50 dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 rounded-xl leading-relaxed resize-y"
+                  />
+                </div>
+
+                {/* Live Detection Status Bar */}
+                {bulkPhotoLinkModal.rawInput.trim() && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold border ${
+                        parsedPreview.validUrls.length > 0
+                          ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700/60"
+                          : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700"
+                      }`}
+                    >
+                      <CheckCircle2 size={12} />
+                      <span>{parsedPreview.validUrls.length} link valid siap ditambahkan</span>
+                    </span>
+
+                    {parsedPreview.duplicateCount > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60">
+                        <span>{parsedPreview.duplicateCount} duplikat dilewati</span>
+                      </span>
+                    )}
+
+                    {parsedPreview.invalidCount > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-700/60">
+                        <AlertCircle size={12} />
+                        <span>{parsedPreview.invalidCount} teks bukan URL</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Compact Live Thumbnail Preview Strip */}
+                {parsedPreview.validUrls.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-[#14161F] border border-black/10 dark:border-white/10">
+                    <span className="text-[10px] font-heading font-bold uppercase text-slate-600 dark:text-slate-400 block mb-2">
+                      Pratinjau Link Terdeteksi
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {parsedPreview.validUrls.slice(0, 12).map((url, uIdx) => (
+                        <div
+                          key={`${url}-${uIdx}`}
+                          className="w-14 h-12 rounded-md overflow-hidden border border-black/15 dark:border-white/15 bg-black shrink-0"
+                          title={url}
+                        >
+                          <img
+                            src={url}
+                            alt={`Pratinjau ${uIdx + 1}`}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      ))}
+                      {parsedPreview.validUrls.length > 12 && (
+                        <div className="w-14 h-12 rounded-md border border-dashed border-black/25 dark:border-white/20 bg-white dark:bg-[#1E212B] flex items-center justify-center text-[11px] font-mono font-black text-slate-700 dark:text-slate-300">
+                          +{parsedPreview.validUrls.length - 12}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Action Buttons */}
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/10 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" })
+                    }
+                    className="btn py-2 px-3.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-heading font-black border border-black/15 dark:border-white/10 rounded-lg cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={parsedPreview.validUrls.length === 0}
+                    className="btn py-2 px-4 bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 text-xs font-heading font-black border border-black/25 shadow-xs flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer rounded-lg"
+                  >
+                    <Plus size={14} className="text-[#DC2626]" />
+                    <span>
+                      {parsedPreview.validUrls.length > 0
+                        ? `Tambahkan ${parsedPreview.validUrls.length} Foto HD`
+                        : "Tambahkan Foto HD"}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Pop-up Pengingat Ulang Tahun Anggota (otomatis 1x per hari saat ada anggota yang ultah hari ini) */}
       {birthdayPopupOpen && todayBirthdayMembers.length > 0 && (
