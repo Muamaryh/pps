@@ -152,7 +152,7 @@ function buildBirthdayEmbed(matches, todayInfo) {
     description,
     color: 0xfacc15,
     footer: {
-      text: "LSM Paguyuban Pizza Sandy Shores Ucapan Ulang Tahun Otomatis",
+      text: "LSM Paguyuban Pizza Sandy Shores",
       icon_url: DISCORD_WEBHOOK_AVATAR_URL,
     },
     timestamp: new Date().toISOString(),
