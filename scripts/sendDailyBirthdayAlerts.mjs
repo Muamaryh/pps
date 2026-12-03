@@ -145,7 +145,7 @@ function buildBirthdayEmbed(matches, todayInfo) {
     "",
     ...quoteLines,
     "",
-    "*Semoga selalu sehat, panjang umur, rezeki lancar, dan makin solid bersama seluruh warga Sandy Shores.*",
+    "*Di hari spesial ini, seluruh warga LSM Paguyuban Pizza Sandy Shores mendoakan yang terbaik. Semoga selalu diberi kesehatan, keberkahan, dan terus solid menjaga kebersamaan di Sandy Shores.*",
   ].join("\n");
 
   return {
@@ -175,12 +175,16 @@ async function postEmbedToDiscord(webhookUrl, embed) {
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     if (res.status === 400 && (errText.includes("220001") || errText.includes("thread_name"))) {
+      const headingMatch = String(embed.description || "").match(/^##\s+(.+)$/m);
+      const forumTitle = String(
+        embed.title || (headingMatch ? headingMatch[1] : "Selamat Ulang Tahun Warga LSM PPS")
+      ).slice(0, 100);
       res = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...baseBody,
-          thread_name: String(embed.title || "Selamat Ulang Tahun Warga LSM PPS").slice(0, 100),
+          thread_name: forumTitle,
         }),
       });
     } else {

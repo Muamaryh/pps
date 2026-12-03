@@ -214,20 +214,12 @@ function buildMonthlyEmbeds(allTx, targetYear, targetMonthIdx, monthLabel) {
   const monthNetDelta = monthIncome - monthExpense;
   const monthNetSign = monthNetDelta >= 0 ? "+" : "";
 
-  let headerText = `RINGKASAN SALDO AKHIR BULAN:\n`;
-  headerText += `• Kas di Darren : ${formatCurrency(overall.darrenBalance)}\n`;
-  headerText += `• Kas di Oita   : ${formatCurrency(overall.oitaBalance)}\n`;
-  headerText += `----------------------------------------\n`;
-  headerText += `TOTAL SALDO BERSIH LSM: ${formatCurrency(overall.netBalance)}\n`;
-  headerText += `----------------------------------------\n\n`;
-  headerText += `ARUS KAS BULAN ${monthLabel.toUpperCase()}:\n`;
-  headerText += `• Pemasukan Bulan Ini  : +${formatCurrency(monthIncome)} (${monthIncomeCount} transaksi)\n`;
-  headerText += `• Pengeluaran Bulan Ini: -${formatCurrency(monthExpense)} (${monthExpenseCount} transaksi)\n`;
-  headerText += `• Selisih Arus Kas     : ${monthNetSign}${formatCurrency(monthNetDelta)}\n`;
-  if (monthTransferCount > 0) {
-    headerText += `• Pindah Kas Internal  : ${monthTransferCount} kali (saldo total tetap)\n`;
-  }
-  headerText += `• Total Mutasi Bulan Ini: ${monthTx.length} transaksi\n`;
+  const summaryQuoteLines = [
+    `> **Saldo Bersih LSM:** \`${formatCurrency(overall.netBalance)}\``,
+    `> **Posisi Kas:** Oita \`${formatCurrency(overall.oitaBalance)}\` • Darren \`${formatCurrency(overall.darrenBalance)}\``,
+    `> **Arus Bulan Ini:** \`+${formatCurrency(monthIncome)}\` masuk (${monthIncomeCount}x) • \`-${formatCurrency(monthExpense)}\` keluar (${monthExpenseCount}x)`,
+    `> **Selisih Bulan Ini:** \`${monthNetSign}${formatCurrency(monthNetDelta)}\` (${monthTx.length} total mutasi${monthTransferCount > 0 ? `, ${monthTransferCount} pindah kas` : ""})`,
+  ].join("\n");
 
   const formattedEntries = monthTx.map((tx, idx) => {
     const isTransfer = tx.type === "TRANSFER";
@@ -248,23 +240,23 @@ function buildMonthlyEmbeds(allTx, targetYear, targetMonthIdx, monthLabel) {
         : "";
     return {
       num: idx + 1,
-      line: `${idx + 1}. ${sign} ${formatCurrency(tx.amount)} | ${dateStr} | ${walletLabel}\n   ${title}${memberInfo}\n`,
+      line: `${idx + 1}. ${sign} ${formatCurrency(tx.amount)} | ${dateStr} | ${walletLabel} | ${title}${memberInfo}\n`,
     };
   });
 
   // Pack into chunks safely under Discord's 4096-char embed description limit
-  const MAX_CHUNK_CHARS = 3500;
+  const MAX_CHUNK_CHARS = 3200;
   const chunks = [];
 
   if (formattedEntries.length === 0) {
     chunks.push({
       isFirst: true,
-      body: `${headerText}\nBelum ada mutasi transaksi tercatat di bulan ${monthLabel}.\n----------------------------------------\nDicatat otomatis oleh Sistem Buku Kas LSM PPS`,
+      empty: true,
     });
   } else {
     let currentLines = [];
     let currentStart = 1;
-    let currentLen = headerText.length + 120;
+    let currentLen = summaryQuoteLines.length + 180;
     let isFirst = true;
 
     for (let i = 0; i < formattedEntries.length; i++) {
@@ -279,7 +271,7 @@ function buildMonthlyEmbeds(allTx, targetYear, targetMonthIdx, monthLabel) {
         isFirst = false;
         currentLines = [];
         currentStart = entry.num;
-        currentLen = 140;
+        currentLen = 160;
       }
       currentLines.push(entry.line);
       currentLen += entry.line.length;
@@ -300,34 +292,43 @@ function buildMonthlyEmbeds(allTx, targetYear, targetMonthIdx, monthLabel) {
 
   return chunks.map((chunk, idx) => {
     const partNum = idx + 1;
-    const isLast = partNum === totalParts;
     const partSuffix = totalParts > 1 ? ` (Bagian ${partNum}/${totalParts})` : "";
 
-    let textContent = "";
-    if (chunk.body) {
-      textContent = chunk.body;
-    } else {
-      const rangeHeader =
+    let description = "";
+    if (chunk.empty) {
+      description = [
+        `## Laporan Keuangan LSM PPS`,
+        `-# ${monthLabel} • Semua Pos Kas (Oita + Darren)`,
+        "",
+        summaryQuoteLines,
+        "",
+        `*Belum ada mutasi transaksi tercatat di bulan ${monthLabel}.*`,
+      ].join("\n");
+    } else if (chunk.isFirst) {
+      const rangeMeta =
         totalParts > 1
-          ? `DAFTAR MUTASI ${monthLabel.toUpperCase()} (No. ${chunk.startNum} - ${chunk.endNum}):\n`
-          : `DAFTAR MUTASI ${monthLabel.toUpperCase()} (${monthTx.length} Transaksi):\n`;
-      if (chunk.isFirst) {
-        textContent += `${headerText}\n${rangeHeader}${chunk.lines}`;
-      } else {
-        textContent += `${rangeHeader}${chunk.lines}`;
-      }
-      if (isLast) {
-        textContent += `----------------------------------------\n`;
-        textContent += `Akhir Laporan Mutasi ${monthLabel} (Total ${monthTx.length} transaksi tercatat)\n`;
-        textContent += `Dicatat otomatis oleh Sistem Buku Kas LSM PPS`;
-      }
+          ? `Mutasi No. ${chunk.startNum} - ${chunk.endNum} dari ${monthTx.length} transaksi`
+          : `${monthTx.length} Mutasi Tercatat`;
+      description = [
+        `## Laporan Keuangan LSM PPS${partSuffix}`,
+        `-# ${monthLabel} • Semua Pos Kas (Oita + Darren)`,
+        "",
+        summaryQuoteLines,
+        "",
+        `-# ${rangeMeta}`,
+        `\`\`\`text\n${chunk.lines.trimEnd()}\n\`\`\``,
+      ].join("\n");
+    } else {
+      description = [
+        `## Lanjutan Mutasi Keuangan${partSuffix}`,
+        `-# ${monthLabel} • Mutasi No. ${chunk.startNum} - ${chunk.endNum} dari ${monthTx.length} transaksi`,
+        "",
+        `\`\`\`text\n${chunk.lines.trimEnd()}\n\`\`\``,
+      ].join("\n");
     }
 
     return {
-      title: chunk.isFirst
-        ? `Laporan Bulanan Keuangan LSM PPS - ${monthLabel}${partSuffix}`
-        : `Lanjutan Mutasi Keuangan - ${monthLabel}${partSuffix}`,
-      description: `\`\`\`text\n${textContent}\n\`\`\``,
+      description,
       color: 0xfacc15,
       footer: {
         text: `LSM Paguyuban Pizza Sandy Shores${partSuffix}`,
@@ -353,12 +354,16 @@ async function postEmbedToDiscord(webhookUrl, embed) {
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     if (res.status === 400 && (errText.includes("220001") || errText.includes("thread_name"))) {
+      const headingMatch = String(embed.description || "").match(/^##\s+(.+)$/m);
+      const forumTitle = String(
+        embed.title || (headingMatch ? headingMatch[1] : "Laporan Bulanan Keuangan LSM PPS")
+      ).slice(0, 100);
       res = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...baseBody,
-          thread_name: String(embed.title || "Laporan Bulanan Keuangan LSM PPS").slice(0, 100),
+          thread_name: forumTitle,
         }),
       });
     } else {
@@ -421,8 +426,9 @@ async function main() {
 
   if (dryRun) {
     embeds.forEach((emb, i) => {
+      const headingMatch = String(emb.description || "").match(/^##\s+(.+)$/m);
       console.log(`\n=== DRY RUN EMBED ${i + 1}/${embeds.length} ===`);
-      console.log("Title:", emb.title);
+      console.log("Heading:", emb.title || (headingMatch ? headingMatch[1] : "(tanpa heading)"));
       console.log("Length:", emb.description.length, "chars");
       console.log(emb.description.slice(0, 600) + (emb.description.length > 600 ? "\n...[truncated in dry-run log]..." : ""));
     });

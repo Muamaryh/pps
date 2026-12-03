@@ -95,15 +95,24 @@ function formatSignedKasCurrency(amount) {
   return `$${num.toLocaleString("id-ID")}`;
 }
 
-function buildKasDetailText(data = {}) {
-  const lines = [String(data.title || "-")];
-  if (data.memberName || data.memberCid) {
-    lines.push(`Anggota: ${data.memberName || "-"}${data.memberCid ? ` (${data.memberCid})` : ""}`);
+function buildQuoteLines(rows) {
+  return rows
+    .filter((row) => row && row.value !== undefined && row.value !== null && String(row.value).trim() !== "")
+    .map((row) => `> **${row.label}:** ${row.value}`);
+}
+
+function buildEditorialDescription({ heading, subtext, rows = [], footerLines = [] }) {
+  const parts = [`## ${heading}`];
+  if (subtext) parts.push(`-# ${subtext}`);
+  const quoteLines = buildQuoteLines(rows);
+  if (quoteLines.length > 0) {
+    parts.push("", ...quoteLines);
   }
-  if (data.notes) {
-    lines.push(`Catatan: ${String(data.notes).slice(0, 350)}`);
+  const cleanFooterLines = footerLines.filter(Boolean);
+  if (cleanFooterLines.length > 0) {
+    parts.push("", ...cleanFooterLines);
   }
-  return lines.join("\n");
+  return parts.join("\n");
 }
 
 function buildEmbed(eventType, data = {}) {
@@ -117,19 +126,22 @@ function buildEmbed(eventType, data = {}) {
   if (eventType === "MEMBER_REGISTRATION") {
     const verifyUrl = getAdminPortalUrl("member_registrations");
     return {
-      title: "Pendaftaran Anggota Baru Masuk",
-      description: `Calon anggota baru telah mengirim berkas KTP IC & Status HUD dan menunggu verifikasi di [Portal Admin](${verifyUrl}).`,
+      description: buildEditorialDescription({
+        heading: "Pendaftaran Anggota Baru",
+        subtext: "Menunggu Verifikasi Pengurus • KTP IC & Status HUD",
+        rows: [
+          { label: "Nama Lengkap (IC)", value: String(data.fullName || "-") },
+          { label: "Citizen ID / No KTP", value: `\`${data.icNumber || "-"}\`` },
+          data.dob ? { label: "Tanggal Lahir (DOB)", value: `\`${String(data.dob)}\`` } : null,
+          { label: "No. HP / WA IC", value: String(data.phone || "-") },
+          { label: "Discord", value: `\`${String(data.discordTag || "-")}\`` },
+          { label: "Pekerjaan (Job)", value: String(data.statusJob || "-") },
+          { label: "Afiliasi / Gang", value: String(data.statusGang || "-") },
+          { label: "Waktu HUD IC", value: `\`${String(data.statusTime || "-")}\`` },
+        ],
+        footerLines: [`Tinjau berkas di [Portal Admin (Verifikasi Anggota)](${verifyUrl})`],
+      }),
       color: 0xfacc15,
-      fields: [
-        { name: "Nama Lengkap (IC)", value: String(data.fullName || "-"), inline: true },
-        { name: "Citizen ID / No KTP", value: `\`${data.icNumber || "-"}\``, inline: true },
-        { name: "No. HP / WA IC", value: String(data.phone || "-"), inline: true },
-        { name: "Discord", value: String(data.discordTag || "-"), inline: true },
-        { name: "Pekerjaan (Job)", value: String(data.statusJob || "-"), inline: true },
-        { name: "Afiliasi / Gang", value: String(data.statusGang || "-"), inline: true },
-        { name: "Waktu HUD IC", value: String(data.statusTime || "-"), inline: true },
-        { name: "Role", value: "Menunggu Verifikasi Anggota", inline: true },
-      ],
       footer,
       timestamp,
     };
@@ -138,16 +150,18 @@ function buildEmbed(eventType, data = {}) {
   if (eventType === "MEMBER_APPROVED") {
     const membersUrl = getAdminPortalUrl("members_db");
     return {
-      title: "Pendaftaran Anggota Disetujui",
-      description: `Berkas calon anggota telah resmi diverifikasi dan diterima sebagai Anggota Resmi LSM PPS. Lihat di [Database Anggota](${membersUrl}).`,
+      description: buildEditorialDescription({
+        heading: "Anggota Resmi Disetujui",
+        subtext: "Status: ANGGOTA RESMI • Terverifikasi Pengurus",
+        rows: [
+          { label: "Nama Lengkap (IC)", value: String(data.fullName || "-") },
+          { label: "Citizen ID / No KTP", value: `\`${data.icNumber || "-"}\`` },
+          { label: "Discord", value: `\`${String(data.discordTag || "-")}\`` },
+          { label: "Diverifikasi Oleh", value: String(data.verifiedBy || "Admin LSM PPS") },
+        ],
+        footerLines: [`Lihat profil di [Database Anggota LSM PPS](${membersUrl})`],
+      }),
       color: 0x10b981,
-      fields: [
-        { name: "Nama Lengkap (IC)", value: String(data.fullName || "-"), inline: true },
-        { name: "Citizen ID / No KTP", value: `\`${data.icNumber || "-"}\``, inline: true },
-        { name: "Discord", value: String(data.discordTag || "-"), inline: true },
-        { name: "Status", value: "ANGGOTA RESMI (DISETUJUI)", inline: true },
-        { name: "Diverifikasi Oleh", value: String(data.verifiedBy || "Admin LSM PPS"), inline: true },
-      ],
       footer,
       timestamp,
     };
@@ -156,17 +170,22 @@ function buildEmbed(eventType, data = {}) {
   if (eventType === "MEMBER_REJECTED") {
     const verifyUrl = getAdminPortalUrl("member_registrations");
     return {
-      title: "Pendaftaran Anggota Ditolak",
-      description: `Berkas calon anggota ditolak pada tahap verifikasi. Tinjau arsip di [Portal Admin](${verifyUrl}).`,
+      description: buildEditorialDescription({
+        heading: "Pendaftaran Anggota Ditolak",
+        subtext: "Status: DITOLAK • Tahap Verifikasi Berkas",
+        rows: [
+          { label: "Nama Lengkap (IC)", value: String(data.fullName || "-") },
+          { label: "Citizen ID / No KTP", value: `\`${data.icNumber || "-"}\`` },
+          { label: "Discord", value: `\`${String(data.discordTag || "-")}\`` },
+          { label: "Diproses Oleh", value: String(data.rejectedBy || "Admin LSM PPS") },
+          {
+            label: "Alasan Penolakan",
+            value: String(data.reason || "Berkas tidak memenuhi syarat verifikasi.").slice(0, 500),
+          },
+        ],
+        footerLines: [`Arsip penolakan di [Portal Admin (Verifikasi Anggota)](${verifyUrl})`],
+      }),
       color: 0xef4444,
-      fields: [
-        { name: "Nama Lengkap (IC)", value: String(data.fullName || "-"), inline: true },
-        { name: "Citizen ID / No KTP", value: `\`${data.icNumber || "-"}\``, inline: true },
-        { name: "Discord", value: String(data.discordTag || "-"), inline: true },
-        { name: "Status", value: "DITOLAK", inline: true },
-        { name: "Diproses Oleh", value: String(data.rejectedBy || "Admin LSM PPS"), inline: true },
-        { name: "Alasan Penolakan", value: String(data.reason || "Berkas tidak memenuhi syarat verifikasi.").slice(0, 500), inline: false },
-      ],
       footer,
       timestamp,
     };
@@ -175,22 +194,26 @@ function buildEmbed(eventType, data = {}) {
   if (eventType === "SERVICE_UMKM") {
     const submissionsUrl = getAdminPortalUrl("submissions");
     return {
-      title: "Pengajuan Stan Lapak UMKM Baru",
-      description: `Tiket layanan UMKM baru telah masuk dan menunggu peninjauan di [Portal Admin](${submissionsUrl}).`,
+      description: buildEditorialDescription({
+        heading: "Pengajuan Stan Lapak UMKM",
+        subtext: `Tiket #${data.id || "-"} • VISITOR`,
+        rows: [
+          { label: "Nama Lengkap IC", value: String(data.characterName || data.namaKtp || "-") },
+          { label: "Nomor KTP IC", value: `\`${data.citizenId || "-"}\`` },
+          { label: "Kewarganegaraan", value: String(data.nationality || "INDONESIA") },
+          { label: "Nomor HP IC", value: String(data.phoneNumber || "-") },
+          { label: "Discord (OOC)", value: `\`${String(data.discordTag || "-")}\`` },
+          { label: "Nama Usaha / Stan", value: String(data.businessName || "-") },
+          { label: "Jenis Usaha", value: String(data.businessCategory || data.businessType || "-") },
+          {
+            label: "Lokasi Lapak",
+            value: String(data.preferredLocation || data.locationPreference || "Area Pizza Sandy Shores"),
+          },
+          { label: "Kebutuhan Fasilitas", value: String(data.facilityNeeds || data.standNeeds || "-") },
+        ],
+        footerLines: [`Tinjau tiket di [Portal Admin (Kotak Masuk Layanan)](${submissionsUrl})`],
+      }),
       color: 0x10b981,
-      fields: [
-        { name: "Nomor Tiket", value: `\`#${data.id || "-"}\``, inline: true },
-        { name: "Role", value: "VISITOR", inline: true },
-        { name: "Tag / Username Discord (OOC)", value: String(data.discordTag || "-"), inline: true },
-        { name: "Nama Lengkap IC", value: String(data.characterName || data.namaKtp || "-"), inline: true },
-        { name: "Kewarganegaraan", value: String(data.nationality || "INDONESIA"), inline: true },
-        { name: "Nomor KTP IC", value: `\`${data.citizenId || "-"}\``, inline: true },
-        { name: "Nomor HP IC", value: String(data.phoneNumber || "-"), inline: true },
-        { name: "Nama Usaha/Stan", value: String(data.businessName || "-"), inline: true },
-        { name: "Jenis Usaha/Produk", value: String(data.businessCategory || data.businessType || "-"), inline: true },
-        { name: "Lokasi Lapak", value: String(data.preferredLocation || data.locationPreference || "Area Pizza Sandy Shores"), inline: true },
-        { name: "Kebutuhan Stan/Fasilitas", value: String(data.facilityNeeds || data.standNeeds || "-"), inline: false },
-      ],
       footer,
       timestamp,
     };
@@ -199,21 +222,25 @@ function buildEmbed(eventType, data = {}) {
   if (eventType === "SERVICE_MEETING") {
     const submissionsUrl = getAdminPortalUrl("submissions");
     return {
-      title: "Permintaan Jadwal Meeting Baru",
-      description: `Permintaan meeting / audiensi baru telah diajukan warga. Tinjau di [Portal Admin](${submissionsUrl}).`,
+      description: buildEditorialDescription({
+        heading: "Permintaan Jadwal Meeting",
+        subtext: `Tiket #${data.id || "-"} • VISITOR`,
+        rows: [
+          { label: "Nama Lengkap IC", value: String(data.characterName || data.namaKtp || "-") },
+          { label: "Nomor KTP IC", value: `\`${data.citizenId || "-"}\`` },
+          { label: "Kewarganegaraan", value: String(data.nationality || "INDONESIA") },
+          { label: "Nomor HP IC", value: String(data.phoneNumber || "-") },
+          { label: "Discord (OOC)", value: `\`${String(data.discordTag || "-")}\`` },
+          { label: "Asal Instansi / Kelompok", value: String(data.organization || data.agencyName || "-") },
+          { label: "Topik Pertemuan", value: String(data.meetingTopic || "-") },
+          {
+            label: "Rincian Agenda",
+            value: String(data.agendaDetail || data.description || "-").slice(0, 1000),
+          },
+        ],
+        footerLines: [`Tinjau tiket di [Portal Admin (Kotak Masuk Layanan)](${submissionsUrl})`],
+      }),
       color: 0x3b82f6,
-      fields: [
-        { name: "Nomor Tiket", value: `\`#${data.id || "-"}\``, inline: true },
-        { name: "Role", value: "VISITOR", inline: true },
-        { name: "Tag / Username Discord (OOC)", value: String(data.discordTag || "-"), inline: true },
-        { name: "Nama Lengkap", value: String(data.characterName || data.namaKtp || "-"), inline: true },
-        { name: "Kewarganegaraan", value: String(data.nationality || "INDONESIA"), inline: true },
-        { name: "Nomor KTP IC", value: `\`${data.citizenId || "-"}\``, inline: true },
-        { name: "Nomor HP IC", value: String(data.phoneNumber || "-"), inline: true },
-        { name: "Asal Instansi / Fraksi / Komunitas", value: String(data.organization || data.agencyName || "-"), inline: true },
-        { name: "Topik Pokok Pertemuan", value: String(data.meetingTopic || "-"), inline: true },
-        { name: "Rincian Agenda & Poin Pembahasan", value: String(data.agendaDetail || data.description || "-").slice(0, 1000), inline: false },
-      ],
       footer,
       timestamp,
     };
@@ -222,15 +249,20 @@ function buildEmbed(eventType, data = {}) {
   if (eventType === "BANSOS_CLAIM") {
     const bansosUrl = getAdminPortalUrl("bansos_db");
     return {
-      title: "Klaim Bantuan Sosial (Bansos) Masuk",
-      description: `Warga baru saja mendaftarkan klaim bantuan sosial. Cek berkas di [Portal Admin](${bansosUrl}).`,
+      description: buildEditorialDescription({
+        heading: "Klaim Bantuan Sosial Masuk",
+        subtext: `Program: ${String(data.programTitle || "-")}`,
+        rows: [
+          { label: "Nama Lengkap IC", value: String(data.fullName || "-") },
+          { label: "Citizen ID", value: `\`${data.citizenId || "-"}\`` },
+          {
+            label: "Kode Kupon",
+            value: `\`${data.couponCode || data.claimCode || data.kodeKupon || "-"}\``,
+          },
+        ],
+        footerLines: [`Verifikasi klaim di [Portal Admin (Bansos Warga)](${bansosUrl})`],
+      }),
       color: 0xdc2626,
-      fields: [
-        { name: "Program Bansos", value: String(data.programTitle || "-"), inline: false },
-        { name: "Nama Lengkap IC", value: String(data.fullName || "-"), inline: true },
-        { name: "Citizen ID", value: `\`${data.citizenId || "-"}\``, inline: true },
-        { name: "Kode Kupon", value: `\`${data.couponCode || data.claimCode || data.kodeKupon || "-"}\``, inline: true },
-      ],
       footer,
       timestamp,
     };
@@ -243,24 +275,31 @@ function buildEmbed(eventType, data = {}) {
       (data.allocationMode && data.allocationMode !== "MANUAL_INCOME")
     );
     const posKasLabel = isDarren ? "Kas Darren" : "Kas Oita";
+    const dateLabel = formatKasDateTime(data.timestamp, data.date);
+    const categoryLabel = data.category || (isMemberKas ? "Iuran Kas Anggota" : "Pemasukan Kas");
     const netBalanceText =
       typeof data.netBalance === "number"
         ? `\`${formatSignedKasCurrency(data.netBalance)}\``
-        : "-";
+        : "`-`";
 
     return {
-      title: isMemberKas ? "Catatan Uang Kas Anggota" : "Catatan Pemasukan Kas Baru",
-      description: "Transaksi keuangan masuk telah resmi tercatat di Buku Kas LSM Paguyuban Pizza Sandy Shores.",
+      description: buildEditorialDescription({
+        heading: isMemberKas ? "Kas Anggota Masuk" : "Pemasukan Kas Baru",
+        subtext: `${dateLabel} • ${posKasLabel} • ${categoryLabel}`,
+        rows: [
+          { label: "Nominal", value: `\`+${formatKasAmount(data.amount)}\`` },
+          data.memberName ? { label: "Anggota", value: String(data.memberName) } : null,
+          data.memberCid ? { label: "Citizen ID", value: `\`${String(data.memberCid)}\`` } : null,
+          { label: "Keterangan", value: String(data.title || "-") },
+          data.notes ? { label: "Catatan", value: String(data.notes).slice(0, 350) } : null,
+          {
+            label: "Pencatat",
+            value: String(data.responsible || data.recordedBy || (isDarren ? "Darren" : "Oita")),
+          },
+        ],
+        footerLines: [`Saldo Bersih LSM: ${netBalanceText}`],
+      }),
       color: 0x10b981,
-      fields: [
-        { name: "Tanggal / Waktu", value: formatKasDateTime(data.timestamp, data.date), inline: true },
-        { name: "Pos Kas", value: posKasLabel, inline: true },
-        { name: "Jenis & Kategori", value: `Pemasukan • ${data.category || "Pemasukan Kas"}`, inline: true },
-        { name: "Keterangan / Terkait", value: buildKasDetailText(data), inline: false },
-        { name: "Penanggung Jawab", value: String(data.responsible || data.recordedBy || (isDarren ? "Darren" : "Oita")), inline: true },
-        { name: "Nominal ($)", value: `\`+${formatKasAmount(data.amount)}\``, inline: true },
-        { name: "Saldo Bersih ($)", value: netBalanceText, inline: true },
-      ],
       footer,
       timestamp,
     };
@@ -269,24 +308,29 @@ function buildEmbed(eventType, data = {}) {
   if (eventType === "KAS_EXPENSE") {
     const isDarren = data.wallet === "Darren";
     const posKasLabel = isDarren ? "Kas Darren" : "Kas Oita";
+    const dateLabel = formatKasDateTime(data.timestamp, data.date);
+    const categoryLabel = data.category || "Operasional & Logistik";
     const netBalanceText =
       typeof data.netBalance === "number"
         ? `\`${formatSignedKasCurrency(data.netBalance)}\``
-        : "-";
+        : "`-`";
 
     return {
-      title: "Catatan Pengeluaran Kas Baru",
-      description: "Transaksi keuangan keluar telah resmi tercatat di Buku Kas LSM Paguyuban Pizza Sandy Shores.",
+      description: buildEditorialDescription({
+        heading: "Pengeluaran Kas",
+        subtext: `${dateLabel} • ${posKasLabel} • ${categoryLabel}`,
+        rows: [
+          { label: "Nominal", value: `\`-${formatKasAmount(data.amount)}\`` },
+          { label: "Keterangan", value: String(data.title || "-") },
+          data.notes ? { label: "Catatan", value: String(data.notes).slice(0, 350) } : null,
+          {
+            label: "Pencatat",
+            value: String(data.responsible || data.recordedBy || "Pengurus LSM"),
+          },
+        ],
+        footerLines: [`Saldo Bersih LSM: ${netBalanceText}`],
+      }),
       color: 0xdc2626,
-      fields: [
-        { name: "Tanggal / Waktu", value: formatKasDateTime(data.timestamp, data.date), inline: true },
-        { name: "Pos Kas", value: posKasLabel, inline: true },
-        { name: "Jenis & Kategori", value: `Pengeluaran • ${data.category || "Operasional & Logistik"}`, inline: true },
-        { name: "Keterangan / Terkait", value: buildKasDetailText(data), inline: false },
-        { name: "Penanggung Jawab", value: String(data.responsible || data.recordedBy || "Pengurus LSM"), inline: true },
-        { name: "Nominal ($)", value: `\`-${formatKasAmount(data.amount)}\``, inline: true },
-        { name: "Saldo Bersih ($)", value: netBalanceText, inline: true },
-      ],
       footer,
       timestamp,
     };
@@ -295,34 +339,36 @@ function buildEmbed(eventType, data = {}) {
   if (eventType === "KAS_TRANSFER") {
     const fromW = data.fromWallet === "Darren" ? "Darren" : "Oita";
     const toW = data.toWallet === "Darren" ? "Darren" : "Oita";
+    const dateLabel = formatKasDateTime(data.timestamp, data.date);
     const oitaText =
       typeof data.oitaBalance === "number"
         ? `\`${formatSignedKasCurrency(data.oitaBalance)}\``
-        : "-";
+        : "`-`";
     const darrenText =
       typeof data.darrenBalance === "number"
         ? `\`${formatSignedKasCurrency(data.darrenBalance)}\``
-        : "-";
+        : "`-`";
     const netBalanceText =
       typeof data.netBalance === "number"
         ? `\`${formatSignedKasCurrency(data.netBalance)}\``
-        : "-";
+        : "`-`";
 
     return {
-      title: "Catatan Pindah Kas Antar Bendahara",
-      description: "Perpindahan kas internal antar bendahara telah tercatat (tidak masuk pengeluaran maupun pemasukan total LSM).",
+      description: buildEditorialDescription({
+        heading: "Pindah Kas Antar Bendahara",
+        subtext: `${dateLabel} • Kas ${fromW} -> Kas ${toW} • Transfer Internal`,
+        rows: [
+          { label: "Nominal", value: `\`${formatKasAmount(data.amount)}\`` },
+          { label: "Keterangan", value: String(data.title || "-") },
+          data.notes ? { label: "Catatan", value: String(data.notes).slice(0, 350) } : null,
+          { label: "Pencatat", value: String(data.responsible || `${fromW} -> ${toW}`) },
+        ],
+        footerLines: [
+          `Saldo Bersih LSM: ${netBalanceText} *(tetap)*`,
+          `-# Kas Oita: ${oitaText} • Kas Darren: ${darrenText}`,
+        ],
+      }),
       color: 0x6366f1,
-      fields: [
-        { name: "Tanggal / Waktu", value: formatKasDateTime(data.timestamp, data.date), inline: true },
-        { name: "Pos Kas (Arah Transfer)", value: `Kas ${fromW} -> Kas ${toW}`, inline: true },
-        { name: "Jenis & Kategori", value: "Pindah Kas • Transfer Antar Bendahara", inline: true },
-        { name: "Keterangan / Terkait", value: buildKasDetailText(data), inline: false },
-        { name: "Penanggung Jawab", value: String(data.responsible || `${fromW} -> ${toW}`), inline: true },
-        { name: "Nominal Transfer ($)", value: `\`${formatKasAmount(data.amount)}\``, inline: true },
-        { name: "Saldo Bersih ($)", value: netBalanceText, inline: true },
-        { name: "Saldo Kas Oita", value: oitaText, inline: true },
-        { name: "Saldo Kas Darren", value: darrenText, inline: true },
-      ],
       footer,
       timestamp,
     };
@@ -338,13 +384,17 @@ function buildEmbed(eventType, data = {}) {
         : "Semua Pos Kas (Oita + Darren)";
     const rawReport = String(data.reportText || "").trim();
     const safeReport =
-      rawReport.length > 3850
-        ? `${rawReport.slice(0, 3820)}\n... (terpotong, hubungi Bendahara untuk arsip lengkap)`
+      rawReport.length > 3750
+        ? `${rawReport.slice(0, 3720)}\n... (terpotong, hubungi Bendahara untuk arsip lengkap)`
         : rawReport;
 
     return {
-      title: `Laporan Keuangan LSM PPS (${modeLabel})`,
-      description: `Cakupan: **${walletLabel}**\n\`\`\`text\n${safeReport}\n\`\`\``,
+      description: [
+        `## Laporan Keuangan LSM PPS`,
+        `-# ${modeLabel} • ${walletLabel}`,
+        "",
+        `\`\`\`text\n${safeReport}\n\`\`\``,
+      ].join("\n"),
       color: 0xfacc15,
       footer,
       timestamp,
@@ -354,13 +404,15 @@ function buildEmbed(eventType, data = {}) {
   // TEST notification
   if (data?.isKasTest) {
     return {
-      title: "Tes Koneksi Webhook Keuangan LSM PPS Berhasil",
-      description: "Notifikasi otomatis Buku Kas LSM Paguyuban Pizza Sandy Shores sudah terhubung ke channel keuangan ini.",
+      description: buildEditorialDescription({
+        heading: "Tes Koneksi Webhook Keuangan Berhasil",
+        subtext: "Buku Kas LSM Paguyuban Pizza Sandy Shores",
+        rows: [
+          { label: "Status", value: "Aktif & Siap Menerima Laporan Kas" },
+          { label: "Pengirim", value: "Sistem Buku Kas LSM PPS" },
+        ],
+      }),
       color: 0x10b981,
-      fields: [
-        { name: "Status", value: "Aktif & Siap Menerima Laporan Kas", inline: true },
-        { name: "Pengirim", value: "Sistem Buku Kas LSM PPS", inline: true },
-      ],
       footer,
       timestamp,
     };
@@ -368,26 +420,31 @@ function buildEmbed(eventType, data = {}) {
 
   if (data?.isBirthdayTest) {
     return {
-      title: "Tes Koneksi Webhook Ulang Tahun LSM PPS Berhasil",
-      description: "Ucapan ulang tahun otomatis anggota resmi LSM Paguyuban Pizza Sandy Shores (setiap pukul 00:00 WIB) sudah terhubung ke channel ini.",
+      description: buildEditorialDescription({
+        heading: "Tes Koneksi Webhook Ulang Tahun Berhasil",
+        subtext: "Ucapan Ulang Tahun Otomatis Anggota Resmi LSM PPS",
+        rows: [
+          { label: "Jadwal Otomatis", value: "Setiap Hari • 00:00 WIB" },
+          { label: "Pengirim", value: "Portal LSM PPS" },
+        ],
+      }),
       color: 0xfacc15,
-      fields: [
-        { name: "Jadwal Otomatis", value: "Setiap Hari • 00:00 WIB", inline: true },
-        { name: "Pengirim", value: "Portal LSM PPS", inline: true },
-      ],
       footer,
       timestamp,
     };
   }
 
   return {
-    title: "Tes Koneksi Webhook LSM PPS Berhasil",
-    description: `Notifikasi otomatis dari [Portal Admin LSM PPS](${adminUrl}) sudah terhubung ke channel Discord ini.`,
+    description: buildEditorialDescription({
+      heading: "Tes Koneksi Webhook LSM PPS Berhasil",
+      subtext: "Portal Admin LSM Paguyuban Pizza Sandy Shores",
+      rows: [
+        { label: "Status", value: "Aktif & Siap Menerima Notifikasi" },
+        { label: "Pengirim", value: "Sistem Portal Admin LSM PPS" },
+      ],
+      footerLines: [`Buka [Portal Admin LSM PPS](${adminUrl})`],
+    }),
     color: 0xfacc15,
-    fields: [
-      { name: "Status", value: "Aktif & Siap Menerima Laporan", inline: true },
-      { name: "Pengirim", value: "Sistem Portal Admin LSM PPS", inline: true },
-    ],
     footer,
     timestamp,
   };
@@ -431,12 +488,14 @@ async function postSingleEmbed(targetUrl, embed, data = {}) {
     const errText = await resp.text().catch(() => "");
     // Auto-handle Discord Forum Channels (code 220001 requires thread_name or ?thread_id=...)
     if (resp.status === 400 && (errText.includes("220001") || errText.includes("thread_name"))) {
+      const headingMatch = String(embed.description || "").match(/^##\s+(.+)$/m);
+      const baseTitle = embed.title || headingMatch?.[1] || "Notifikasi LSM PPS";
       const suffix = data?.title
         ? ` - ${String(data.title).slice(0, 50)}`
         : data?.fullName
         ? ` - ${String(data.fullName).slice(0, 50)}`
         : "";
-      const threadName = `${embed.title || "Notifikasi LSM PPS"}${suffix}`.slice(0, 100);
+      const threadName = `${baseTitle}${suffix}`.slice(0, 100);
       resp = await fetch(targetUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -507,14 +566,20 @@ export async function sendDiscordNotification(eventType, data = {}, customUrl = 
       for (let i = 0; i < totalParts; i++) {
         const partSuffix = totalParts > 1 ? ` (Bagian ${i + 1}/${totalParts})` : "";
         const embed = {
-          title:
-            i === 0
-              ? `Laporan Keuangan LSM PPS (${modeLabel})${partSuffix}`
-              : `Lanjutan Laporan Keuangan LSM PPS${partSuffix}`,
           description:
             i === 0
-              ? `Cakupan: **${walletLabel}**\n\`\`\`text\n${chunks[i]}\n\`\`\``
-              : `\`\`\`text\n${chunks[i]}\n\`\`\``,
+              ? [
+                  `## Laporan Keuangan LSM PPS${partSuffix}`,
+                  `-# ${modeLabel} • ${walletLabel}`,
+                  "",
+                  `\`\`\`text\n${chunks[i]}\n\`\`\``,
+                ].join("\n")
+              : [
+                  `## Lanjutan Laporan Keuangan${partSuffix}`,
+                  `-# ${modeLabel} • ${walletLabel}`,
+                  "",
+                  `\`\`\`text\n${chunks[i]}\n\`\`\``,
+                ].join("\n"),
           color: 0xfacc15,
           footer: {
             text: `LSM Paguyuban Pizza Sandy Shores${partSuffix}`,
