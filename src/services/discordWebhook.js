@@ -110,7 +110,7 @@ function buildEmbed(eventType, data = {}) {
   const adminUrl = getAdminPortalUrl();
   const timestamp = new Date().toISOString();
   const footer = {
-    text: "LSM Paguyuban Pizza Sandy Shores Notifikasi Otomatis",
+    text: "LSM Paguyuban Pizza Sandy Shores",
     icon_url: DISCORD_WEBHOOK_AVATAR_URL,
   };
 
@@ -517,7 +517,7 @@ export async function sendDiscordNotification(eventType, data = {}, customUrl = 
               : `\`\`\`text\n${chunks[i]}\n\`\`\``,
           color: 0xfacc15,
           footer: {
-            text: `LSM Paguyuban Pizza Sandy Shores Notifikasi Otomatis${partSuffix}`,
+            text: `LSM Paguyuban Pizza Sandy Shores${partSuffix}`,
             icon_url: DISCORD_WEBHOOK_AVATAR_URL,
           },
           timestamp,

@@ -330,7 +330,7 @@ function buildMonthlyEmbeds(allTx, targetYear, targetMonthIdx, monthLabel) {
       description: `\`\`\`text\n${textContent}\n\`\`\``,
       color: 0xfacc15,
       footer: {
-        text: `LSM Paguyuban Pizza Sandy Shores Laporan Bulanan Otomatis${partSuffix}`,
+        text: `LSM Paguyuban Pizza Sandy Shores${partSuffix}`,
         icon_url: DISCORD_WEBHOOK_AVATAR_URL,
       },
       timestamp: nowIso,
