@@ -15,6 +15,9 @@ import {
   subscribeExternalJasraCloud,
   getMemberKasSubscription,
   getMemberVoucherSubscription,
+  ACTIVITY_TARGET_NONGKRONG,
+  ACTIVITY_TARGET_AGENDA,
+  getMemberActivitySummary,
 } from "../services/memberService";
 import {
   subscribeJasraDistributionsCloud,
@@ -650,64 +653,7 @@ export default function MembersDirectoryModal({
                               <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
                                 <Eye size={15} />
                               </span>
-                              {/* Pending Verification Disclaimer Modal */}
-      {selectedPendingDisclaimer && (
-        <div
-          className="fixed inset-0 z-[125] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-fadeIn"
-          onClick={() => setSelectedPendingDisclaimer(null)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="w-full max-w-md bg-white dark:bg-[#0B0D14] border border-black/15 dark:border-white/15 rounded-2xl shadow-2xl p-4 sm:p-5 flex flex-col gap-3.5 text-slate-900 dark:text-slate-100"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-2 border-b border-black/15 dark:border-white/10">
-              <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-heading font-black text-sm uppercase">
-                <AlertCircle size={18} />
-                <span>Tahap Proses Verifikasi</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedPendingDisclaimer(null)}
-                className="w-7 h-7 rounded-lg border border-black/20 dark:border-white/10 flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="text-xs space-y-2.5 leading-relaxed text-slate-700 dark:text-slate-300">
-              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-400 text-amber-950 dark:text-amber-200">
-                <strong className="block text-slate-950 dark:text-slate-100 font-heading text-xs uppercase">
-                  {selectedPendingDisclaimer.fullName || "Calon Anggota"}
-                </strong>
-              </div>
-
-              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-300 dark:border-red-800/60 text-red-950 dark:text-red-200">
-                <strong className="block font-heading font-black uppercase text-red-700 dark:text-red-400 mb-1">
-                  DISCLAIMER KEANGGOTAAN:
-                </strong>
-                <span>
-                  Dalam tahap proses verifikasi ini, yang bersangkutan <strong>BELUM resmi menjadi anggota</strong> LSM Paguyuban Pizza Sandy Shores. Berkas KTP IC dan Status HUD sedang dalam peninjauan oleh Admin Pengurus.
-                </span>
-              </div>
-
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Calon anggota baru akan resmi tercatat dan mendapatkan hak keanggotaan penuh (seperti klaim voucher, hak kas, dan suara) setelah diverifikasi dan disetujui di panel pengurus.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setSelectedPendingDisclaimer(null)}
-              className="btn py-2 px-4 bg-[#FACC15] text-[#111827] border border-amber-400 font-heading font-black text-xs uppercase self-end cursor-pointer active:scale-95"
-            >
-              Tutup Penjelasan
-            </button>
-          </div>
-        </div>
-      )}
-    </>
+                            </>
                           ) : (
                             <Users size={20} className="text-slate-400" />
                           )}
@@ -743,22 +689,90 @@ export default function MembersDirectoryModal({
                         </div>
                       </div>
 
-                      {/* Status Kas & Voucher Jasra */}
-                      {member.status === "PENDING_VERIFIKASI" ? (
-                        <div className="flex flex-col gap-1 p-2 rounded-xl bg-amber-50/60 dark:bg-[#12141D] border border-amber-300/60 dark:border-amber-700/40 mb-2.5 text-[11px]">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-[10px] font-mono font-bold text-amber-800 dark:text-amber-300 uppercase flex items-center gap-1">
-                              <AlertCircle size={11} className="text-amber-600" /> TAHAP VERIFIKASI
-                            </span>
-                            <span className="text-[9px] font-mono font-bold bg-amber-200 dark:bg-amber-900 text-amber-900 dark:text-amber-100 px-1.5 py-0.2 rounded">
-                              BELUM RESMI
+                      {/* Status Kas & Voucher Jasra (atau Progres Pertemuan untuk Pending Verifikasi) */}
+                      {member.status === "PENDING_VERIFIKASI" ? (() => {
+                        const act = getMemberActivitySummary(member);
+                        const nongkrongPct = Math.min(100, Math.round((act.nongkrongCount / ACTIVITY_TARGET_NONGKRONG) * 100));
+                        const agendaPct = Math.min(100, Math.round((act.agendaCount / ACTIVITY_TARGET_AGENDA) * 100));
+                        const remNongkrong = Math.max(0, ACTIVITY_TARGET_NONGKRONG - act.nongkrongCount);
+                        const remAgenda = Math.max(0, ACTIVITY_TARGET_AGENDA - act.agendaCount);
+
+                        return (
+                          <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-amber-50/70 dark:bg-[#12141D] border border-amber-300/70 dark:border-amber-700/50 mb-2.5 text-[11px]">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[10px] font-mono font-bold text-amber-900 dark:text-amber-300 uppercase flex items-center gap-1">
+                                <AlertCircle size={11} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                                <span>PROGRES PERTEMUAN</span>
+                              </span>
+                              {act.isEligible ? (
+                                <span className="text-[9px] font-mono font-black bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-400 px-1.5 py-0.5 rounded">
+                                  SIAP ACC PENGURUS
+                                </span>
+                              ) : (
+                                <span className="text-[9px] font-mono font-bold bg-amber-200 dark:bg-amber-900/70 text-amber-950 dark:text-amber-100 px-1.5 py-0.5 rounded">
+                                  BELUM RESMI
+                                </span>
+                              )}
+                            </div>
+
+                            {/* 2 Progress Bars: Nongkrong (/7) & Agenda (/4) */}
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="p-1.5 rounded-lg bg-white/80 dark:bg-[#181B27] border border-black/10 dark:border-white/10">
+                                <div className="flex items-center justify-between text-[10px] font-mono mb-1">
+                                  <span className="text-slate-600 dark:text-slate-400 font-bold">Nongkrong</span>
+                                  <strong className={act.nongkrongCount >= ACTIVITY_TARGET_NONGKRONG ? "text-emerald-600 dark:text-emerald-400" : "text-slate-900 dark:text-slate-100"}>
+                                    {act.nongkrongCount}/{ACTIVITY_TARGET_NONGKRONG}x
+                                  </strong>
+                                </div>
+                                <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${
+                                      act.nongkrongCount >= ACTIVITY_TARGET_NONGKRONG ? "bg-emerald-500" : "bg-[#FACC15]"
+                                    }`}
+                                    style={{ width: `${nongkrongPct}%` }}
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="p-1.5 rounded-lg bg-white/80 dark:bg-[#181B27] border border-black/10 dark:border-white/10">
+                                <div className="flex items-center justify-between text-[10px] font-mono mb-1">
+                                  <span className="text-slate-600 dark:text-slate-400 font-bold">Agenda</span>
+                                  <strong className={act.agendaCount >= ACTIVITY_TARGET_AGENDA ? "text-emerald-600 dark:text-emerald-400" : "text-slate-900 dark:text-slate-100"}>
+                                    {act.agendaCount}/{ACTIVITY_TARGET_AGENDA}x
+                                  </strong>
+                                </div>
+                                <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${
+                                      act.agendaCount >= ACTIVITY_TARGET_AGENDA ? "bg-emerald-500" : "bg-[#DC2626]"
+                                    }`}
+                                    style={{ width: `${agendaPct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <span className="text-[10px] text-slate-700 dark:text-slate-300 leading-snug">
+                              {act.isEligible ? (
+                                <strong className="text-emerald-700 dark:text-emerald-400">
+                                  Syarat pertemuan terpenuhi! Menunggu persetujuan akhir pengurus.
+                                </strong>
+                              ) : act.totalCount === 0 ? (
+                                <>
+                                  Belum ada pertemuan tercatat. Wajib ikut minimal{" "}
+                                  <strong>{ACTIVITY_TARGET_NONGKRONG}x Nongkrong</strong> atau{" "}
+                                  <strong>{ACTIVITY_TARGET_AGENDA}x Agenda</strong>.
+                                </>
+                              ) : (
+                                <>
+                                  Kurang <strong>{remNongkrong}x Nongkrong</strong> atau{" "}
+                                  <strong>{remAgenda}x Agenda</strong> lagi untuk syarat verifikasi.
+                                </>
+                              )}
                             </span>
                           </div>
-                          <span className="text-[10px] text-slate-600 dark:text-slate-400 leading-tight">
-                            Menunggu verifikasi berkas oleh pengurus. Belum aktif sebagai anggota resmi.
-                          </span>
-                        </div>
-                      ) : (() => {
+                        );
+                      })() : (() => {
                         const kasSub = getMemberKasSubscription(member);
                         const voucherSub = getMemberVoucherSubscription(member, new Date(), activeBatch);
                         return (
@@ -902,62 +916,100 @@ export default function MembersDirectoryModal({
         </div>
       )}
       {/* Pending Verification Disclaimer Modal */}
-      {selectedPendingDisclaimer && (
-        <div
-          className="fixed inset-0 z-[125] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-fadeIn"
-          onClick={() => setSelectedPendingDisclaimer(null)}
-          role="dialog"
-          aria-modal="true"
-        >
+      {selectedPendingDisclaimer && (() => {
+        const act = getMemberActivitySummary(selectedPendingDisclaimer);
+        const remNongkrong = Math.max(0, ACTIVITY_TARGET_NONGKRONG - act.nongkrongCount);
+        const remAgenda = Math.max(0, ACTIVITY_TARGET_AGENDA - act.agendaCount);
+        return (
           <div
-            className="w-full max-w-md bg-white dark:bg-[#0B0D14] border border-black/15 dark:border-white/15 rounded-2xl shadow-2xl p-4 sm:p-5 flex flex-col gap-3.5 text-slate-900 dark:text-slate-100"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[125] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-fadeIn"
+            onClick={() => setSelectedPendingDisclaimer(null)}
+            role="dialog"
+            aria-modal="true"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-black/15 dark:border-white/10">
-              <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-heading font-black text-sm uppercase">
-                <AlertCircle size={18} />
-                <span>Tahap Proses Verifikasi</span>
+            <div
+              className="w-full max-w-md bg-white dark:bg-[#0B0D14] border border-black/15 dark:border-white/15 rounded-2xl shadow-2xl p-4 sm:p-5 flex flex-col gap-3.5 text-slate-900 dark:text-slate-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-black/15 dark:border-white/10">
+                <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-heading font-black text-sm uppercase">
+                  <AlertCircle size={18} />
+                  <span>Tahap Proses Verifikasi</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPendingDisclaimer(null)}
+                  className="w-7 h-7 rounded-lg border border-black/20 dark:border-white/10 flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  ✕
+                </button>
               </div>
+
+              <div className="text-xs space-y-2.5 leading-relaxed text-slate-700 dark:text-slate-300">
+                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-400 text-amber-950 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <strong className="text-slate-950 dark:text-slate-100 font-heading text-xs uppercase truncate">
+                    {selectedPendingDisclaimer.fullName || "Calon Anggota"}
+                  </strong>
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white/80 dark:bg-black/30 shrink-0">
+                    {act.totalCount}x Pertemuan
+                  </span>
+                </div>
+
+                {/* Meeting Progress Summary */}
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#141724] border border-black/15 dark:border-white/15 space-y-2">
+                  <strong className="block font-heading font-black uppercase text-[11px] text-slate-900 dark:text-slate-100">
+                    Syarat Pertemuan Verifikasi Anggota:
+                  </strong>
+                  <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
+                    <div className="p-2 rounded-lg bg-white dark:bg-[#0E111B] border border-black/10 dark:border-white/10">
+                      <span className="text-[10px] text-slate-500 block">Nongkrong / Kumpul</span>
+                      <strong className="text-sm text-slate-950 dark:text-white">
+                        {act.nongkrongCount} / {ACTIVITY_TARGET_NONGKRONG}x
+                      </strong>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white dark:bg-[#0E111B] border border-black/10 dark:border-white/10">
+                      <span className="text-[10px] text-slate-500 block">Agenda Resmi</span>
+                      <strong className="text-sm text-slate-950 dark:text-white">
+                        {act.agendaCount} / {ACTIVITY_TARGET_AGENDA}x
+                      </strong>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    {act.isEligible ? (
+                      <strong className="text-emerald-700 dark:text-emerald-400">
+                        Syarat keaktifan sudah terpenuhi! Pengurus dapat segera menyetujui keanggotaan ini.
+                      </strong>
+                    ) : (
+                      <>
+                        Calon anggota wajib tercatat hadir minimal <strong>{ACTIVITY_TARGET_NONGKRONG}x Nongkrong</strong>{" "}
+                        atau <strong>{ACTIVITY_TARGET_AGENDA}x Agenda Resmi</strong> (saat ini kurang{" "}
+                        <strong>{remNongkrong}x Nongkrong</strong> atau <strong>{remAgenda}x Agenda</strong>).
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-300 dark:border-red-800/60 text-red-950 dark:text-red-200">
+                  <strong className="block font-heading font-black uppercase text-red-700 dark:text-red-400 mb-1">
+                    DISCLAIMER KEANGGOTAAN:
+                  </strong>
+                  <span>
+                    Selama berstatus proses verifikasi, yang bersangkutan <strong>BELUM resmi menjadi anggota</strong> LSM Paguyuban Pizza Sandy Shores sampai disetujui oleh Admin Pengurus.
+                  </span>
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={() => setSelectedPendingDisclaimer(null)}
-                className="w-7 h-7 rounded-lg border border-black/20 dark:border-white/10 flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="btn py-2 px-4 bg-[#FACC15] text-[#111827] border border-amber-400 font-heading font-black text-xs uppercase self-end cursor-pointer active:scale-95"
               >
-                ✕
+                Tutup Penjelasan
               </button>
             </div>
-
-            <div className="text-xs space-y-2.5 leading-relaxed text-slate-700 dark:text-slate-300">
-              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-400 text-amber-950 dark:text-amber-200">
-                <strong className="block text-slate-950 dark:text-slate-100 font-heading text-xs uppercase">
-                  {selectedPendingDisclaimer.fullName || "Calon Anggota"}
-                </strong>
-              </div>
-
-              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-300 dark:border-red-800/60 text-red-950 dark:text-red-200">
-                <strong className="block font-heading font-black uppercase text-red-700 dark:text-red-400 mb-1">
-                  DISCLAIMER KEANGGOTAAN:
-                </strong>
-                <span>
-                  Dalam tahap proses verifikasi ini, yang bersangkutan <strong>BELUM resmi menjadi anggota</strong> LSM Paguyuban Pizza Sandy Shores. Berkas KTP IC dan Status HUD sedang dalam peninjauan oleh Admin Pengurus.
-                </span>
-              </div>
-
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Calon anggota baru akan resmi tercatat dan mendapatkan hak keanggotaan penuh (seperti klaim voucher, hak kas, dan suara) setelah diverifikasi dan disetujui di panel pengurus.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setSelectedPendingDisclaimer(null)}
-              className="btn py-2 px-4 bg-[#FACC15] text-[#111827] border border-amber-400 font-heading font-black text-xs uppercase self-end cursor-pointer active:scale-95"
-            >
-              Tutup Penjelasan
-            </button>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </>
   );
 }
