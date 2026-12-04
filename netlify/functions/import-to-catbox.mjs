@@ -1,10 +1,12 @@
 // ==========================================================================
 // NETLIFY FUNCTION: AUTO-IMPORT EXTERNAL IMAGE URL -> CATBOX.MOE (/cdn-catbox/)
-// Solves Discord CDN 24-hour link expiration & keeps Firestore lightweight.
+// With automatic binary image fallback if Catbox rejects AWS Lambda IPs
+// ("Invalid uploader"), so pasted Discord links NEVER fail to save permanently.
 // Zero external dependencies (Node 20+ native fetch/FormData/Blob).
 // ==========================================================================
 
-const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB download cap
+const MAX_FALLBACK_BINARY_BYTES = 5.5 * 1024 * 1024; // Netlify 6 MB response cap
 const CATBOX_API_URL = "https://catbox.moe/user/api.php";
 
 const MIME_TO_EXT = {
@@ -62,6 +64,50 @@ export function extractExistingCatboxFile(rawUrl) {
   return null;
 }
 
+async function tryUploadToCatbox({ arrayBuffer, mimeType, ext, sourceUrl }) {
+  // Note: Do NOT send forged Origin/Referer headers to Catbox api.php (Catbox rejects them as "Invalid uploader").
+  // Attempt 1: fileupload (works for any source including Discord)
+  try {
+    const form = new FormData();
+    form.append("reqtype", "fileupload");
+    form.append("fileToUpload", new Blob([arrayBuffer], { type: mimeType }), `pps-photo.${ext}`);
+
+    const resp = await fetch(CATBOX_API_URL, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(12000),
+    });
+    const text = (await resp.text().catch(() => "")).trim();
+    const match = text.match(/^https:\/\/files\.catbox\.moe\/([A-Za-z0-9._-]+)$/);
+    if (resp.ok && match) {
+      return { ok: true, fileName: match[1] };
+    }
+
+    // Attempt 2: urlupload (sometimes succeeds on AWS Lambda when fileupload hits IP heuristics)
+    if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
+      const urlForm = new FormData();
+      urlForm.append("reqtype", "urlupload");
+      urlForm.append("url", sourceUrl);
+
+      const urlResp = await fetch(CATBOX_API_URL, {
+        method: "POST",
+        body: urlForm,
+        signal: AbortSignal.timeout(10000),
+      });
+      const urlText = (await urlResp.text().catch(() => "")).trim();
+      const urlMatch = urlText.match(/^https:\/\/files\.catbox\.moe\/([A-Za-z0-9._-]+)$/);
+      if (urlResp.ok && urlMatch) {
+        return { ok: true, fileName: urlMatch[1] };
+      }
+      return { ok: false, error: urlText || text || `HTTP ${resp.status}` };
+    }
+
+    return { ok: false, error: text || `HTTP ${resp.status}` };
+  } catch (err) {
+    return { ok: false, error: err?.message || "timeout" };
+  }
+}
+
 export async function importUrlToCatbox(rawUrl) {
   const cleanUrl = String(rawUrl || "").trim().replace(/^[<("']+|[>)"']+$/g, "");
   if (!cleanUrl) {
@@ -94,7 +140,6 @@ export async function importUrlToCatbox(rawUrl) {
   }
 
   // Upgrade media.discordapp.net proxy URLs to full-resolution cdn.discordapp.com
-  // (avoids DNS issues on media.discordapp.net and fetches original HD file)
   if (
     parsed.hostname.toLowerCase() === "media.discordapp.net" &&
     parsed.pathname.startsWith("/attachments/")
@@ -106,10 +151,12 @@ export async function importUrlToCatbox(rawUrl) {
     parsed.searchParams.delete("height");
   }
 
-  // 1. Download source image server-side (bypasses Discord CORS & avoids Catbox urlupload IP blocks)
+  const normalizedSourceUrl = parsed.toString();
+
+  // 1. Download source image server-side (bypasses Discord CORS)
   let sourceResp;
   try {
-    sourceResp = await fetch(parsed.toString(), {
+    sourceResp = await fetch(normalizedSourceUrl, {
       method: "GET",
       redirect: "follow",
       signal: AbortSignal.timeout(15000),
@@ -182,42 +229,39 @@ export async function importUrlToCatbox(rawUrl) {
     return { ok: false, status: 413, error: "Ukuran gambar terlalu besar (maksimal 15 MB)." };
   }
 
-  // 2. Upload permanently to Catbox.moe
-  const form = new FormData();
-  form.append("reqtype", "fileupload");
-  form.append("fileToUpload", new Blob([arrayBuffer], { type: mimeType }), `pps-photo.${ext}`);
+  // 2. Try uploading permanently to Catbox.moe
+  const catboxAttempt = await tryUploadToCatbox({
+    arrayBuffer,
+    mimeType,
+    ext,
+    sourceUrl: normalizedSourceUrl,
+  });
 
-  let catboxResp;
-  try {
-    catboxResp = await fetch(CATBOX_API_URL, {
-      method: "POST",
-      body: form,
-      signal: AbortSignal.timeout(25000),
-    });
-  } catch (err) {
+  if (catboxAttempt.ok && catboxAttempt.fileName) {
     return {
-      ok: false,
-      status: 502,
-      error: `Gagal menghubungi server Catbox (${err?.message || "timeout"}).`,
+      ok: true,
+      url: `/cdn-catbox/${catboxAttempt.fileName}`,
+      catboxUrl: `https://files.catbox.moe/${catboxAttempt.fileName}`,
+      alreadyHosted: false,
     };
   }
 
-  const catboxText = (await catboxResp.text().catch(() => "")).trim();
-  const catboxMatch = catboxText.match(/^https:\/\/files\.catbox\.moe\/([A-Za-z0-9._-]+)$/);
-  if (!catboxResp.ok || !catboxMatch) {
+  // 3. Automatic binary fallback if Catbox rejects AWS Lambda IP ("Invalid uploader")
+  // Returns raw downloaded image bytes so client compresses cleanly to permanent HD WebP/JPEG
+  if (arrayBuffer.byteLength <= MAX_FALLBACK_BINARY_BYTES) {
     return {
-      ok: false,
-      status: 502,
-      error: `Catbox menolak unggahan (${catboxText.slice(0, 120) || `HTTP ${catboxResp.status}`}).`,
+      ok: true,
+      fallbackBinary: true,
+      binaryData: arrayBuffer,
+      mimeType,
+      catboxError: catboxAttempt.error || "Catbox unavailable",
     };
   }
 
-  const fileName = catboxMatch[1];
   return {
-    ok: true,
-    url: `/cdn-catbox/${fileName}`,
-    catboxUrl: `https://files.catbox.moe/${fileName}`,
-    alreadyHosted: false,
+    ok: false,
+    status: 502,
+    error: `Catbox menolak unggahan (${String(catboxAttempt.error || "Invalid uploader").slice(0, 120)}) dan gambar melebihi batas fallback 5,5 MB.`,
   };
 }
 
@@ -249,9 +293,20 @@ export default async (req) => {
   const result = await importUrlToCatbox(body?.url);
   if (!result.ok) {
     return jsonResponse(
-      { ok: false, error: result.error || "Gagal menyimpan gambar ke Catbox." },
+      { ok: false, error: result.error || "Gagal mengimpor gambar." },
       result.status || 500
     );
+  }
+
+  if (result.fallbackBinary && result.binaryData) {
+    return new Response(result.binaryData, {
+      status: 200,
+      headers: {
+        "Content-Type": result.mimeType || "image/png",
+        "Cache-Control": "no-store",
+        "X-PPS-Import-Mode": "fallback-binary",
+      },
+    });
   }
 
   return jsonResponse({

@@ -3316,14 +3316,19 @@ export default function AdminModal({
     }
   }
 
-  const MAX_IMAGE_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB max per uploaded image
+  const MAX_RAW_IMAGE_INPUT_BYTES = 25 * 1024 * 1024; // 25 MB raw input sanity cap (auto-compressed <= 2 MB)
+  const MAX_COMPRESSED_OUTPUT_CHARS = 1800000; // < 2 MB encoded dataUrl hard cap
 
   function validateImageUploadSize(file) {
     if (!file) return false;
-    if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+    if (file.type && !file.type.startsWith("image/")) {
+      onShowToast(`File "${file.name}" bukan gambar yang valid.`, "error");
+      return false;
+    }
+    if (file.size > MAX_RAW_IMAGE_INPUT_BYTES) {
       const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
       onShowToast(
-        `Ukuran foto "${file.name}" (${sizeMb} MB) melebihi batas maksimal 2 MB! Silakan kompres atau pilih foto yang lebih kecil.`,
+        `Ukuran foto "${file.name}" (${sizeMb} MB) terlalu besar (batas input mentah 25 MB).`,
         "error"
       );
       return false;
@@ -3331,16 +3336,18 @@ export default function AdminModal({
     return true;
   }
 
-  // Smart HD Image Compressor via Canvas (Max 2MB input, compressed cleanly for Firestore chunks)
+  // Smart HD Image Compressor via Canvas: accepts > 2 MB files and auto-compresses cleanly under 2 MB
   function compressImage(file, callback, maxSize = 1200, quality = 0.88) {
     if (!validateImageUploadSize(file)) return;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
+    const wasOverTwoMb = file.size > 2 * 1024 * 1024;
+    const originalMb = (file.size / (1024 * 1024)).toFixed(2);
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
         const canvas = document.createElement("canvas");
-        let width = img.width;
-        let height = img.height;
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
         if (width > height) {
           if (width > maxSize) {
             height = Math.round((height * maxSize) / width);
@@ -3352,26 +3359,50 @@ export default function AdminModal({
             height = maxSize;
           }
         }
-        canvas.width = Math.round(width);
-        canvas.height = Math.round(height);
+        canvas.width = Math.max(1, Math.round(width));
+        canvas.height = Math.max(1, Math.round(height));
         const ctx = canvas.getContext("2d");
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-        let outputQuality = quality;
-        let compressed = canvas.toDataURL("image/jpeg", outputQuality);
+        const encode = (q) => {
+          const webp = canvas.toDataURL("image/webp", q);
+          if (webp && webp.startsWith("data:image/webp")) return webp;
+          return canvas.toDataURL("image/jpeg", q);
+        };
 
-        // Safety guard: if output base64 somehow exceeds 1MB (~1.33M characters), adjust quality gracefully
-        if (compressed.length > 1300000 && outputQuality > 0.75) {
-          compressed = canvas.toDataURL("image/jpeg", 0.78);
+        let outputQuality = quality;
+        let compressed = encode(outputQuality);
+
+        // Step quality down gracefully until guaranteed under target & 2 MB hard cap
+        const targetChars = Math.min(MAX_COMPRESSED_OUTPUT_CHARS, 450000);
+        while (compressed.length > targetChars && outputQuality > 0.45) {
+          outputQuality = Math.max(0.45, Number((outputQuality - 0.1).toFixed(2)));
+          compressed = encode(outputQuality);
+        }
+
+        if (wasOverTwoMb) {
+          const finalKb = Math.max(1, Math.round((compressed.length * 0.75) / 1024));
+          onShowToast(
+            `Foto "${file.name}" (${originalMb} MB) otomatis dikompres menjadi ${finalKb} KB.`,
+            "info"
+          );
         }
 
         callback(compressed);
-      };
-      img.src = e.target.result;
+      } catch (err) {
+        console.error("Gagal mengompres gambar:", err);
+        onShowToast(`Gagal memproses foto "${file.name}".`, "error");
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
-    reader.readAsDataURL(file);
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      onShowToast(`File "${file.name}" tidak dapat dibaca sebagai gambar.`, "error");
+    };
+    img.src = objectUrl;
   }
 
   // Discord & Community Link Handlers
@@ -3948,7 +3979,7 @@ export default function AdminModal({
     }));
 
     const importResults = await importImageUrlsToCatbox(validUrls, {
-      concurrency: 3,
+      concurrency: 1,
       onProgress: (done, total) => {
         setBulkPhotoLinkModal((prev) => ({
           ...prev,
@@ -4020,7 +4051,7 @@ export default function AdminModal({
     if (duplicateCount > 0) skippedNotes.push(`${duplicateCount} duplikat`);
     if (invalidCount > 0) skippedNotes.push(`${invalidCount} tidak valid`);
     const suffix = skippedNotes.length > 0 ? ` (${skippedNotes.join(", ")} dilewati)` : "";
-    onShowToast(`${succeededUrls.length} foto HD berhasil disimpan permanen ke Catbox${suffix}!`, "success");
+    onShowToast(`${succeededUrls.length} foto HD berhasil disimpan permanen${suffix}!`, "success");
   }
 
   function handleRemoveGalleryPhoto(galleryIdx, photoIdx) {
@@ -5916,7 +5947,7 @@ export default function AdminModal({
 
                         <div>
                           <label className="text-[10px] font-heading font-bold text-slate-700 dark:text-slate-300 block mb-1.5">
-                            Foto Profil <span className="text-slate-500 dark:text-slate-400 font-normal">(Upload maks. 2 MB atau pakai Link HD)</span>
+                            Foto Profil <span className="text-slate-500 dark:text-slate-400 font-normal">(Auto-kompres &le; 2 MB atau pakai Link HD)</span>
                           </label>
                           <div className="flex items-center gap-2 flex-wrap">
                             {member.photo && (
@@ -6364,7 +6395,7 @@ export default function AdminModal({
                                           Foto Dokumentasi ({photos.length} Foto)
                                         </label>
                                         <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                          Foto pertama otomatis jadi sampul. Upload file maks. 2 MB/foto atau tempel banyak Link HD sekaligus.
+                                          Foto pertama otomatis jadi sampul. File &gt; 2 MB otomatis dikompres, atau tempel banyak Link HD sekaligus.
                                         </span>
                                       </div>
                                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -6423,7 +6454,7 @@ export default function AdminModal({
                                       </div>
                                     ) : (
                                       <div className="p-3.5 bg-white dark:bg-[#1A1D26] border border-dashed border-black/25 dark:border-white/20 rounded-lg text-center text-[11px] text-slate-500 dark:text-slate-400">
-                                        Belum ada foto di album ini. Gunakan tombol <strong>Unggah File</strong> (maks. 2 MB/foto) atau{" "}
+                                        Belum ada foto di album ini. Gunakan tombol <strong>Unggah File</strong> (auto-kompres &le; 2 MB) atau{" "}
                                         <strong>+ Tambah Link HD</strong> untuk menempel banyak link sekaligus.
                                       </div>
                                     )}

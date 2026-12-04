@@ -23,6 +23,13 @@ function localCatboxDevPlugin() {
           for await (const chunk of req) chunks.push(chunk);
           const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
           const result = await importUrlToCatbox(body?.url);
+          if (result.ok && result.fallbackBinary && result.binaryData) {
+            res.statusCode = 200;
+            res.setHeader("Content-Type", result.mimeType || "image/png");
+            res.setHeader("X-PPS-Import-Mode", "fallback-binary");
+            res.end(Buffer.from(result.binaryData));
+            return;
+          }
           res.statusCode = result.ok ? 200 : result.status || 500;
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           res.end(JSON.stringify(result));
