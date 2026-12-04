@@ -30,38 +30,69 @@ export function isCatboxProxyUrl(url) {
   return /^\/cdn-catbox\/[A-Za-z0-9._-]+$/.test(String(url || "").trim());
 }
 
+export function isImgbbUrl(url) {
+  return /^https:\/\/i\.ibb\.co(?:\.com)?\/[A-Za-z0-9/_.-]+(?:\?.*)?$/i.test(
+    String(url || "").trim()
+  );
+}
+
 export function isValidPhotoLinkInput(url) {
   const clean = String(url || "").trim().replace(/^[<("']+|[>)"']+$/g, "");
   return isCatboxProxyUrl(clean) || /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(clean);
 }
 
-function compressBlobToPermanentHdDataUrl(blob, maxDimension = 1080, quality = 0.78) {
+function compressBlobToPermanentHdDataUrl(
+  blob,
+  maxDimension = 1080,
+  quality = 0.78,
+  maxDataUrlBytes = 420000
+) {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
       try {
-        let width = img.naturalWidth || img.width;
-        let height = img.naturalHeight || img.height;
-        if (width > maxDimension || height > maxDimension) {
-          if (width >= height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, width);
-        canvas.height = Math.max(1, height);
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const origW = img.naturalWidth || img.width;
+        const origH = img.naturalHeight || img.height;
 
-        // Prefer WebP for crisp HD at ~50-90KB; fallback to JPEG if unsupported
-        let dataUrl = canvas.toDataURL("image/webp", quality);
-        if (!dataUrl || !dataUrl.startsWith("data:image/webp")) {
-          dataUrl = canvas.toDataURL("image/jpeg", quality);
+        const encodeAt = (dim, q) => {
+          let width = origW;
+          let height = origH;
+          if (width > dim || height > dim) {
+            if (width >= height) {
+              height = Math.round((height * dim) / width);
+              width = dim;
+            } else {
+              width = Math.round((width * dim) / height);
+              height = dim;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, width);
+          canvas.height = Math.max(1, height);
+          const ctx = canvas.getContext("2d");
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+          let out = canvas.toDataURL("image/webp", q);
+          if (!out || !out.startsWith("data:image/webp")) {
+            out = canvas.toDataURL("image/jpeg", q);
+          }
+          return out;
+        };
+
+        // Prefer crisp HD WebP; step down cleanly if a very detailed poster exceeds safe Firestore blob cap
+        const attempts = [
+          [maxDimension, quality],
+          [maxDimension, Math.max(0.62, quality - 0.12)],
+          [Math.min(960, maxDimension), 0.62],
+          [820, 0.54],
+        ];
+        let dataUrl = "";
+        for (const [dim, q] of attempts) {
+          dataUrl = encodeAt(dim, q);
+          if (dataUrl.length <= maxDataUrlBytes) break;
         }
         resolve(dataUrl);
       } catch (err) {
@@ -84,12 +115,13 @@ export async function importImageUrlToCatbox(rawUrl) {
     return { ok: false, originalUrl: rawUrl, error: "URL gambar kosong." };
   }
 
-  // Already hosted on Catbox -> keep permanent first-party proxy path directly
-  if (isCatboxProxyUrl(normalized)) {
+  // Already hosted permanently on Catbox or ImgBB -> keep directly
+  if (isCatboxProxyUrl(normalized) || isImgbbUrl(normalized)) {
     return {
       ok: true,
       url: normalized,
       originalUrl: rawUrl,
+      provider: isImgbbUrl(normalized) ? "imgbb" : "catbox",
       alreadyHosted: true,
     };
   }
@@ -127,6 +159,7 @@ export async function importImageUrlToCatbox(rawUrl) {
       ok: true,
       url: data.url,
       catboxUrl: data.catboxUrl || "",
+      provider: data.provider || "catbox",
       originalUrl: rawUrl,
       alreadyHosted: Boolean(data.alreadyHosted),
     };
@@ -249,6 +282,7 @@ export async function uploadImageFileToCatbox(file) {
         ok: true,
         url: data.url,
         catboxUrl: data.catboxUrl || "",
+        provider: data.provider || "catbox",
         usedCatbox: true,
       };
     }

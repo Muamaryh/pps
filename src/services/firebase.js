@@ -193,6 +193,120 @@ function chunkArray(items, maxChunkBytes = 350000) {
   return chunks;
 }
 
+// Per-photo Firestore blob storage for embedded gallery data URLs so a single album
+// with many HD fallback photos can NEVER exceed Firestore's 1,048,576-byte document limit.
+const GALLERY_BLOB_PREFIX = "__gimg__:";
+const GALLERY_BLOB_THRESHOLD = 40000;
+const galleryBlobCache = new Map();
+
+function computeImageBlobId(dataUrl) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5;
+  const len = dataUrl.length;
+  for (let i = 0; i < len; i++) {
+    const c = dataUrl.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    if ((i & 3) === 0) {
+      h2 ^= c;
+      h2 = Math.imul(h2, 0x01000193);
+    }
+  }
+  return `gimg_${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}_${len.toString(36)}`;
+}
+
+function externalizeGalleryBlobs(galleryItems) {
+  const blobMap = new Map();
+  const replaceIfLargeDataUrl = (val) => {
+    if (typeof val !== "string") return val;
+    if (val.startsWith(GALLERY_BLOB_PREFIX)) {
+      const existingId = val.slice(GALLERY_BLOB_PREFIX.length);
+      if (existingId && !blobMap.has(existingId)) {
+        blobMap.set(existingId, galleryBlobCache.get(existingId) || null);
+      }
+      return val;
+    }
+    if (val.startsWith("data:") && val.length >= GALLERY_BLOB_THRESHOLD) {
+      const blobId = computeImageBlobId(val);
+      blobMap.set(blobId, val);
+      galleryBlobCache.set(blobId, val);
+      return GALLERY_BLOB_PREFIX + blobId;
+    }
+    return val;
+  };
+
+  const compactItems = (Array.isArray(galleryItems) ? galleryItems : []).map((item) => {
+    if (!item || typeof item !== "object") return item;
+    const next = { ...item };
+    if (typeof next.photo === "string") {
+      next.photo = replaceIfLargeDataUrl(next.photo);
+    }
+    if (Array.isArray(next.photos)) {
+      next.photos = next.photos.map((p) => replaceIfLargeDataUrl(p));
+    }
+    return next;
+  });
+
+  return { compactItems, blobMap };
+}
+
+async function hydrateGalleryBlobs(galleryItems) {
+  if (!Array.isArray(galleryItems) || galleryItems.length === 0) return galleryItems;
+
+  const missingIds = new Set();
+  const collect = (val) => {
+    if (typeof val === "string" && val.startsWith(GALLERY_BLOB_PREFIX)) {
+      const blobId = val.slice(GALLERY_BLOB_PREFIX.length);
+      if (blobId && !galleryBlobCache.has(blobId)) {
+        missingIds.add(blobId);
+      }
+    }
+  };
+
+  for (const item of galleryItems) {
+    if (!item || typeof item !== "object") continue;
+    collect(item.photo);
+    if (Array.isArray(item.photos)) {
+      for (const p of item.photos) collect(p);
+    }
+  }
+
+  if (missingIds.size > 0) {
+    const ids = Array.from(missingIds);
+    const snaps = await Promise.all(
+      ids.map((id) => getDoc(doc(db, "pps_website", id)).catch(() => null))
+    );
+    snaps.forEach((snap, idx) => {
+      const data = snap && snap.exists() ? snap.data()?.data : "";
+      if (typeof data === "string" && data) {
+        galleryBlobCache.set(ids[idx], data);
+      }
+    });
+  }
+
+  const resolve = (val) => {
+    if (typeof val === "string" && val.startsWith(GALLERY_BLOB_PREFIX)) {
+      const blobId = val.slice(GALLERY_BLOB_PREFIX.length);
+      return galleryBlobCache.get(blobId) || "";
+    }
+    return val;
+  };
+
+  return galleryItems.map((item) => {
+    if (!item || typeof item !== "object") return item;
+    const hasRefPhoto = typeof item.photo === "string" && item.photo.startsWith(GALLERY_BLOB_PREFIX);
+    const hasRefPhotos =
+      Array.isArray(item.photos) &&
+      item.photos.some((p) => typeof p === "string" && p.startsWith(GALLERY_BLOB_PREFIX));
+    if (!hasRefPhoto && !hasRefPhotos) return item;
+    return {
+      ...item,
+      ...(hasRefPhoto ? { photo: resolve(item.photo) } : {}),
+      ...(hasRefPhotos ? { photos: item.photos.map(resolve).filter(Boolean) } : {}),
+    };
+  });
+}
+
 // Helper: creates a lightweight snapshot for localStorage to never hit the browser's 5MB quota
 function createLightweightCache(data) {
   if (!data) return data;
@@ -201,16 +315,25 @@ function createLightweightCache(data) {
     if (Array.isArray(copy.gallery)) {
       copy.gallery = copy.gallery.map((g) => ({
         ...g,
-        // Only keep short external photo URLs in offline cache (strip large base64 data URLs)
+        // Only keep short external photo URLs in offline cache (strip large base64 data URLs & blob refs)
         photo:
-          typeof g.photo === "string" && !g.photo.startsWith("data:")
+          typeof g.photo === "string" &&
+          !g.photo.startsWith("data:") &&
+          !g.photo.startsWith(GALLERY_BLOB_PREFIX)
             ? g.photo
-            : typeof g.photo === "string" && g.photo.length < 30000
+            : typeof g.photo === "string" &&
+              g.photo.startsWith("data:") &&
+              g.photo.length < 30000
             ? g.photo
             : "",
         photos: Array.isArray(g.photos)
           ? g.photos
-              .filter((p) => typeof p === "string" && !p.startsWith("data:"))
+              .filter(
+                (p) =>
+                  typeof p === "string" &&
+                  !p.startsWith("data:") &&
+                  !p.startsWith(GALLERY_BLOB_PREFIX)
+              )
               .slice(0, 3)
           : [],
       }));
@@ -305,7 +428,8 @@ export async function loadFullGalleryCloud() {
         loadedGallery = loadedGallery.concat(s.data().items);
       }
     });
-    const normalized = normalizeGalleryOrder(loadedGallery);
+    const hydrated = await hydrateGalleryBlobs(loadedGallery);
+    const normalized = normalizeGalleryOrder(hydrated);
     return {
       items: normalized,
       totalCount: Number(meta.totalItems) || normalized.length,
@@ -417,12 +541,14 @@ export async function loadCloudData(options = {}) {
               loadedGallery = loadedGallery.concat(s.data().items);
             }
           });
-          data.gallery = normalizeGalleryOrder(loadedGallery);
+          const hydrated = await hydrateGalleryBlobs(loadedGallery);
+          data.gallery = normalizeGalleryOrder(hydrated);
           data._galleryTotalCount = Number(meta.totalItems) || data.gallery.length;
           data._galleryComplete = true;
         } else {
           if (loadedGallery.length > 0) {
-            data.gallery = normalizeGalleryOrder(loadedGallery);
+            const hydrated = await hydrateGalleryBlobs(loadedGallery);
+            data.gallery = normalizeGalleryOrder(hydrated);
           }
           data._galleryTotalCount = Number(meta.totalItems) || loadedGallery.length;
           data._galleryComplete = targetChunks >= chunkCount;
@@ -528,27 +654,58 @@ export async function saveCloudData(newData) {
       );
     }
 
-    // 2. Save Gallery with automatic chunking (no redundant legacy pps_website/gallery duplicate)
+    // 2. Save Gallery with per-photo blob externalization + automatic chunking
+    // Prevents any single album with many HD embedded photos from ever exceeding Firestore's 1MB doc cap.
     const galleryItems = newData.gallery || [];
-    const chunks = chunkArray(galleryItems, 350000);
+    const { compactItems: compactGalleryItems, blobMap } = externalizeGalleryBlobs(galleryItems);
+    const chunks = chunkArray(compactGalleryItems, 350000);
 
-    // Clean up any leftover chunks from previous saves that had more chunks
+    let prevChunkCount = 0;
+    let prevBlobIds = new Set();
     try {
       const metaSnap = await getDoc(doc(db, "pps_website", "gallery_meta"));
       if (metaSnap.exists()) {
-        const prevCount = metaSnap.data()?.chunkCount || 0;
-        for (let i = chunks.length; i < prevCount; i++) {
-          tasks.push(deleteDoc(doc(db, "pps_website", "gallery_" + i)));
+        const prevMeta = metaSnap.data() || {};
+        prevChunkCount = prevMeta.chunkCount || 0;
+        if (Array.isArray(prevMeta.blobIds)) {
+          prevBlobIds = new Set(prevMeta.blobIds);
         }
       }
     } catch (cleanErr) {
       console.warn("Notice checking old chunks:", cleanErr);
     }
 
+    // Write any newly added per-photo blob docs BEFORE updating gallery chunks/meta
+    // Run in small parallel batches so mobile connections never stall on large albums
+    const blobEntriesToWrite = [];
+    for (const [blobId, dataUrl] of blobMap.entries()) {
+      if (typeof dataUrl === "string" && dataUrl && !prevBlobIds.has(blobId)) {
+        blobEntriesToWrite.push([blobId, dataUrl]);
+      }
+    }
+    const BLOB_WRITE_BATCH = 6;
+    for (let i = 0; i < blobEntriesToWrite.length; i += BLOB_WRITE_BATCH) {
+      const slice = blobEntriesToWrite.slice(i, i + BLOB_WRITE_BATCH);
+      await Promise.all(
+        slice.map(([blobId, dataUrl]) =>
+          setDoc(doc(db, "pps_website", blobId), {
+            data: dataUrl,
+            updatedAt: timestamp,
+          })
+        )
+      );
+    }
+
+    for (let i = chunks.length; i < prevChunkCount; i++) {
+      tasks.push(deleteDoc(doc(db, "pps_website", "gallery_" + i)));
+    }
+
+    const activeBlobIds = Array.from(blobMap.keys());
     tasks.push(
       setDoc(doc(db, "pps_website", "gallery_meta"), {
         chunkCount: chunks.length,
         totalItems: galleryItems.length,
+        blobIds: activeBlobIds,
         updatedAt: timestamp,
       })
     );
@@ -580,6 +737,18 @@ export async function saveCloudData(newData) {
 
     // Run all Firestore operations simultaneously in parallel (10x faster!)
     await Promise.all(tasks);
+
+    // Clean up orphaned gallery photo blobs AFTER gallery_meta & chunks are committed
+    const orphanBlobTasks = [];
+    for (const oldId of prevBlobIds) {
+      if (!blobMap.has(oldId)) {
+        galleryBlobCache.delete(oldId);
+        orphanBlobTasks.push(deleteDoc(doc(db, "pps_website", oldId)).catch(() => {}));
+      }
+    }
+    if (orphanBlobTasks.length > 0) {
+      await Promise.all(orphanBlobTasks);
+    }
 
     // 4. Update local cache safely without throwing QuotaExceededError
     safeSetLocalStorage("pps_cached_data", createLightweightCache(newData));

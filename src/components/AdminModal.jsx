@@ -3931,6 +3931,7 @@ export default function AdminModal({
 
     setGalleryFileUploadState({ index, done: 0, total: validFiles.length });
     const addedUrls = [];
+    let imgbbCount = 0;
     let catboxCount = 0;
     let fallbackCount = 0;
     let failedCount = 0;
@@ -3939,7 +3940,8 @@ export default function AdminModal({
       const res = await uploadImageFileToCatbox(validFiles[i]);
       if (res?.ok && res.url) {
         addedUrls.push(res.url);
-        if (res.usedCatbox) catboxCount++;
+        if (res.provider === "imgbb") imgbbCount++;
+        else if (res.usedCatbox) catboxCount++;
         else fallbackCount++;
       } else {
         failedCount++;
@@ -3971,12 +3973,15 @@ export default function AdminModal({
     }
 
     if (addedUrls.length > 0 && failedCount === 0) {
+      const cloudCount = imgbbCount + catboxCount;
       const modeText =
-        catboxCount === addedUrls.length
-          ? "ke Catbox"
+        imgbbCount === addedUrls.length
+          ? "ke ImgBB HD"
+          : catboxCount === addedUrls.length
+          ? "ke Catbox HD"
           : fallbackCount === addedUrls.length
           ? "(kompres HD permanen)"
-          : `(${catboxCount} Catbox, ${fallbackCount} kompres HD)`;
+          : `(${cloudCount} Cloud HD, ${fallbackCount} kompres HD)`;
       onShowToast(`${addedUrls.length} foto berhasil diunggah ${modeText}!`, "success");
     } else if (addedUrls.length > 0 && failedCount > 0) {
       onShowToast(`${addedUrls.length} foto berhasil ditambahkan, ${failedCount} gagal diproses.`, "warning");
@@ -6440,7 +6445,7 @@ export default function AdminModal({
                                           Foto Dokumentasi ({photos.length} Foto)
                                         </label>
                                         <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                          Foto pertama otomatis jadi sampul. Unggah file otomatis disimpan ke Catbox HD (fallback kompres &le; 2 MB), atau tempel banyak Link HD sekaligus.
+                                          Foto pertama otomatis jadi sampul. Unggah file otomatis disimpan ke Cloud HD permanen (ImgBB/Catbox, fallback kompres &le; 2 MB), atau tempel banyak Link HD sekaligus.
                                         </span>
                                       </div>
                                       <div className="flex items-center gap-1.5 flex-wrap">
