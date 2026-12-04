@@ -265,6 +265,46 @@ export async function importUrlToCatbox(rawUrl) {
   };
 }
 
+export async function uploadBufferToCatbox({ arrayBuffer, mimeType, fileName = "" }) {
+  const cleanMime = String(mimeType || "").split(";")[0].trim().toLowerCase();
+  const extFromName = String(fileName || "").toLowerCase().match(/\.([a-z0-9]{2,5})$/)?.[1] || "";
+  const resolvedMime = cleanMime.startsWith("image/") ? cleanMime : EXT_TO_MIME[extFromName] || "";
+  const ext = MIME_TO_EXT[resolvedMime] || (EXT_TO_MIME[extFromName] ? (extFromName === "jpeg" ? "jpg" : extFromName) : "");
+
+  if (!resolvedMime || !ext) {
+    return { ok: false, status: 400, error: "File bukan gambar yang valid." };
+  }
+  if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+    return { ok: false, status: 400, error: "File gambar kosong." };
+  }
+  if (arrayBuffer.byteLength > MAX_FALLBACK_BINARY_BYTES) {
+    return { ok: false, status: 413, error: "Ukuran file melebihi batas unggahan fungsi (5,5 MB)." };
+  }
+
+  const attempt = await tryUploadToCatbox({
+    arrayBuffer,
+    mimeType: resolvedMime,
+    ext,
+    sourceUrl: "",
+  });
+
+  if (attempt.ok && attempt.fileName) {
+    return {
+      ok: true,
+      url: `/cdn-catbox/${attempt.fileName}`,
+      catboxUrl: `https://files.catbox.moe/${attempt.fileName}`,
+      alreadyHosted: false,
+    };
+  }
+
+  return {
+    ok: false,
+    status: 502,
+    error: `Catbox menolak unggahan (${String(attempt.error || "Invalid uploader").slice(0, 120)}).`,
+    canFallback: true,
+  };
+}
+
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
@@ -281,6 +321,44 @@ export default async (req) => {
   }
   if (req.method !== "POST") {
     return jsonResponse({ ok: false, error: "Method not allowed." }, 405);
+  }
+
+  const contentType = String(req.headers.get("content-type") || "").toLowerCase();
+
+  // Direct image file upload (multipart/form-data -> field "file")
+  if (contentType.includes("multipart/form-data")) {
+    let formData;
+    try {
+      formData = await req.formData();
+    } catch {
+      return jsonResponse({ ok: false, error: "FormData unggahan tidak valid." }, 400);
+    }
+    const file = formData.get("file");
+    if (!file || typeof file.arrayBuffer !== "function") {
+      return jsonResponse({ ok: false, error: "File gambar tidak ditemukan." }, 400);
+    }
+    const arrayBuffer = await file.arrayBuffer();
+    const uploadRes = await uploadBufferToCatbox({
+      arrayBuffer,
+      mimeType: file.type,
+      fileName: file.name,
+    });
+    if (!uploadRes.ok) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: uploadRes.error || "Gagal mengunggah gambar ke Catbox.",
+          canFallback: Boolean(uploadRes.canFallback),
+        },
+        uploadRes.status || 502
+      );
+    }
+    return jsonResponse({
+      ok: true,
+      url: uploadRes.url,
+      catboxUrl: uploadRes.catboxUrl,
+      alreadyHosted: false,
+    });
   }
 
   let body;

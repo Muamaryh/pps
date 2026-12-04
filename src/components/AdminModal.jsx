@@ -47,6 +47,7 @@ import {
   normalizeCatboxProxyUrl,
   importImageUrlToCatbox,
   importImageUrlsToCatbox,
+  uploadImageFileToCatbox,
 } from "../utils/catboxUpload";
 import {
   DEFAULT_DISCORD_WEBHOOK_CONFIG,
@@ -745,6 +746,11 @@ export default function AdminModal({
     rawInput: "",
     isImporting: false,
     progress: null,
+  });
+  const [galleryFileUploadState, setGalleryFileUploadState] = useState({
+    index: null,
+    done: 0,
+    total: 0,
   });
 
   // Tab Pengurus & Divisi: Modal Foto Profil via Link HD
@@ -3919,25 +3925,64 @@ export default function AdminModal({
     return [];
   }
 
-  function handleAddGalleryPhoto(index, file) {
-    if (!file) return;
-    compressImage(file, (base64) => {
+  async function handleAddGalleryPhotos(index, fileList) {
+    const validFiles = Array.from(fileList || []).filter((f) => validateImageUploadSize(f));
+    if (validFiles.length === 0) return;
+
+    setGalleryFileUploadState({ index, done: 0, total: validFiles.length });
+    const addedUrls = [];
+    let catboxCount = 0;
+    let fallbackCount = 0;
+    let failedCount = 0;
+
+    for (let i = 0; i < validFiles.length; i++) {
+      const res = await uploadImageFileToCatbox(validFiles[i]);
+      if (res?.ok && res.url) {
+        addedUrls.push(res.url);
+        if (res.usedCatbox) catboxCount++;
+        else fallbackCount++;
+      } else {
+        failedCount++;
+      }
+      setGalleryFileUploadState({ index, done: i + 1, total: validFiles.length });
+      if (i < validFiles.length - 1) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+
+    setGalleryFileUploadState({ index: null, done: 0, total: 0 });
+
+    if (addedUrls.length > 0) {
       setFormData((prev) => {
         const newGal = [...prev.gallery];
+        if (!newGal[index]) return prev;
         const item = { ...newGal[index] };
         const existingPhotos = Array.isArray(item.photos) && item.photos.length > 0
           ? [...item.photos]
           : item.photo
           ? [item.photo]
           : [];
-        existingPhotos.push(base64);
-        item.photos = existingPhotos;
-        item.photo = existingPhotos[0];
+        const merged = [...existingPhotos, ...addedUrls];
+        item.photos = merged;
+        item.photo = merged[0];
         newGal[index] = item;
         return { ...prev, gallery: newGal };
       });
-      onShowToast("Foto baru berhasil ditambahkan!", "success");
-    }, 720, 0.55);
+    }
+
+    if (addedUrls.length > 0 && failedCount === 0) {
+      const modeText =
+        catboxCount === addedUrls.length
+          ? "ke Catbox"
+          : fallbackCount === addedUrls.length
+          ? "(kompres HD permanen)"
+          : `(${catboxCount} Catbox, ${fallbackCount} kompres HD)`;
+      onShowToast(`${addedUrls.length} foto berhasil diunggah ${modeText}!`, "success");
+    } else if (addedUrls.length > 0 && failedCount > 0) {
+      onShowToast(`${addedUrls.length} foto berhasil ditambahkan, ${failedCount} gagal diproses.`, "warning");
+    } else {
+      onShowToast("Gagal mengunggah foto. Silakan coba lagi.", "error");
+    }
   }
 
   function handleAddGalleryPhotoUrl(index) {
@@ -6395,26 +6440,47 @@ export default function AdminModal({
                                           Foto Dokumentasi ({photos.length} Foto)
                                         </label>
                                         <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                          Foto pertama otomatis jadi sampul. File &gt; 2 MB otomatis dikompres, atau tempel banyak Link HD sekaligus.
+                                          Foto pertama otomatis jadi sampul. Unggah file otomatis disimpan ke Catbox HD (fallback kompres &le; 2 MB), atau tempel banyak Link HD sekaligus.
                                         </span>
                                       </div>
                                       <div className="flex items-center gap-1.5 flex-wrap">
-                                        <label className="cursor-pointer text-[10px] font-heading font-black py-1.5 px-2.5 rounded-lg bg-[#FACC15] text-[#111827] border border-black/25 shadow-xs hover:bg-[#EAB308] flex items-center gap-1.5 active:translate-x-0.5">
-                                          <Upload size={12} className="text-[#DC2626]" />
-                                          <span>Unggah File</span>
-                                          <input
-                                            type="file"
-                                            accept="image/*"
-                                            multiple
-                                            onChange={(e) => {
-                                              if (e.target.files) {
-                                                Array.from(e.target.files).forEach((f) => handleAddGalleryPhoto(idx, f));
-                                              }
-                                              e.target.value = "";
-                                            }}
-                                            className="hidden"
-                                          />
-                                        </label>
+                                        {(() => {
+                                          const isUploadingThisAlbum = galleryFileUploadState.index === idx;
+                                          const isAnyGalleryUploading = galleryFileUploadState.index !== null;
+                                          return (
+                                            <label
+                                              className={`text-[10px] font-heading font-black py-1.5 px-2.5 rounded-lg bg-[#FACC15] text-[#111827] border border-black/25 shadow-xs flex items-center gap-1.5 ${
+                                                isAnyGalleryUploading
+                                                  ? "opacity-65 cursor-wait"
+                                                  : "cursor-pointer hover:bg-[#EAB308] active:translate-x-0.5"
+                                              }`}
+                                            >
+                                              {isUploadingThisAlbum ? (
+                                                <Loader2 size={12} className="animate-spin text-[#DC2626]" />
+                                              ) : (
+                                                <Upload size={12} className="text-[#DC2626]" />
+                                              )}
+                                              <span>
+                                                {isUploadingThisAlbum
+                                                  ? `Mengunggah (${galleryFileUploadState.done}/${galleryFileUploadState.total})...`
+                                                  : "Unggah File"}
+                                              </span>
+                                              <input
+                                                type="file"
+                                                accept="image/*"
+                                                multiple
+                                                disabled={isAnyGalleryUploading}
+                                                onChange={(e) => {
+                                                  if (e.target.files && e.target.files.length > 0) {
+                                                    handleAddGalleryPhotos(idx, e.target.files);
+                                                  }
+                                                  e.target.value = "";
+                                                }}
+                                                className="hidden"
+                                              />
+                                            </label>
+                                          );
+                                        })()}
                                         <button
                                           type="button"
                                           onClick={() => handleAddGalleryPhotoUrl(idx)}

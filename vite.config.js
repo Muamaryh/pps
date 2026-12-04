@@ -1,38 +1,33 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { importUrlToCatbox } from "./netlify/functions/import-to-catbox.mjs";
+import importToCatboxHandler from "./netlify/functions/import-to-catbox.mjs";
 
 function localCatboxDevPlugin() {
   return {
     name: "local-catbox-dev-endpoint",
     configureServer(server) {
       server.middlewares.use("/.netlify/functions/import-to-catbox", async (req, res) => {
-        if (req.method === "OPTIONS") {
-          res.statusCode = 204;
-          res.end();
-          return;
-        }
-        if (req.method !== "POST") {
-          res.statusCode = 405;
-          res.setHeader("Content-Type", "application/json; charset=utf-8");
-          res.end(JSON.stringify({ ok: false, error: "Method not allowed." }));
-          return;
-        }
         try {
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
-          const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-          const result = await importUrlToCatbox(body?.url);
-          if (result.ok && result.fallbackBinary && result.binaryData) {
-            res.statusCode = 200;
-            res.setHeader("Content-Type", result.mimeType || "image/png");
-            res.setHeader("X-PPS-Import-Mode", "fallback-binary");
-            res.end(Buffer.from(result.binaryData));
-            return;
+          const rawBody = Buffer.concat(chunks);
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(req.headers || {})) {
+            if (typeof v === "string") headers.set(k, v);
+            else if (Array.isArray(v)) headers.set(k, v.join(", "));
           }
-          res.statusCode = result.ok ? 200 : result.status || 500;
-          res.setHeader("Content-Type", "application/json; charset=utf-8");
-          res.end(JSON.stringify(result));
+          const webReq = new Request("http://localhost/.netlify/functions/import-to-catbox", {
+            method: req.method || "GET",
+            headers,
+            body: req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS" ? undefined : rawBody,
+          });
+          const webResp = await importToCatboxHandler(webReq);
+          res.statusCode = webResp.status;
+          webResp.headers.forEach((value, key) => {
+            res.setHeader(key, value);
+          });
+          const outBuf = Buffer.from(await webResp.arrayBuffer());
+          res.end(outBuf);
         } catch (err) {
           res.statusCode = 500;
           res.setHeader("Content-Type", "application/json; charset=utf-8");

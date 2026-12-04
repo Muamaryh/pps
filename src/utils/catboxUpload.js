@@ -164,3 +164,110 @@ export async function importImageUrlsToCatbox(urls, { concurrency = 1, onProgres
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
   return results;
 }
+
+function compressFileToUploadBlob(file, maxDimension = 1920, quality = 0.86) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+        if (width > maxDimension || height > maxDimension) {
+          if (width >= height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext("2d");
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(objectUrl);
+            if (blob) resolve(blob);
+            else reject(new Error("Gagal mengonversi gambar untuk unggahan."));
+          },
+          "image/webp",
+          quality
+        );
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("File tidak dapat dibaca sebagai gambar."));
+    };
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Upload a local File directly to Catbox (/cdn-catbox/<filename>).
+ * Files > 4.5 MB are lightly resized to Full HD WebP so they fit within Netlify's 6 MB payload limit.
+ * If Catbox rejects the serverless IP ("Invalid uploader"), automatically falls back to permanent HD WebP dataUrl.
+ */
+export async function uploadImageFileToCatbox(file) {
+  if (!file) {
+    return { ok: false, error: "File gambar tidak ditemukan." };
+  }
+
+  let uploadBlob = file;
+  let uploadName = file.name || "photo.webp";
+
+  // Keep payload cleanly under Netlify's 6 MB function request body limit
+  if (file.size > 4.5 * 1024 * 1024) {
+    try {
+      uploadBlob = await compressFileToUploadBlob(file, 1920, 0.86);
+      uploadName = `${(file.name || "photo").replace(/\.[^.]+$/, "")}.webp`;
+    } catch {
+      // Fall through to local fallback below if compression fails
+    }
+  }
+
+  try {
+    const form = new FormData();
+    form.append("file", uploadBlob, uploadName);
+
+    const resp = await fetch(CATBOX_IMPORT_ENDPOINT, {
+      method: "POST",
+      body: form,
+    });
+    const data = await resp.json().catch(() => null);
+    if (resp.ok && data?.ok && data?.url) {
+      return {
+        ok: true,
+        url: data.url,
+        catboxUrl: data.catboxUrl || "",
+        usedCatbox: true,
+      };
+    }
+  } catch {
+    // Fallback cleanly below
+  }
+
+  // Automatic permanent HD fallback (<= 2 MB) if Catbox is unavailable or blocks serverless IP
+  try {
+    const fallbackDataUrl = await compressBlobToPermanentHdDataUrl(file, 1080, 0.78);
+    return {
+      ok: true,
+      url: fallbackDataUrl,
+      usedFallback: true,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || `Gagal memproses foto "${file.name}".`,
+    };
+  }
+}
