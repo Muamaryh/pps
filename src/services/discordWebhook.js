@@ -270,10 +270,18 @@ function buildEmbed(eventType, data = {}) {
 
   if (eventType === "KAS_INCOME") {
     const isDarren = data.wallet === "Darren";
-    const isMemberKas = Boolean(
-      data.memberName ||
-      (data.allocationMode && data.allocationMode !== "MANUAL_INCOME")
-    );
+    const isGeneralIncome =
+      data.allocationMode === "GENERAL_INCOME" ||
+      data.allocationMode === "MANUAL_INCOME";
+    const isMemberKas =
+      !isGeneralIncome &&
+      Boolean(
+        data.memberId ||
+        data.memberCid ||
+        data.allocationMode === "STANDARD_PRESET" ||
+        data.allocationMode === "CONVERT_DURATION" ||
+        data.allocationMode === "CUSTOM_MONTHLY"
+      );
     const posKasLabel = isDarren ? "Kas Darren" : "Kas Oita";
     const dateLabel = formatKasDateTime(data.timestamp, data.date);
     const categoryLabel = data.category || (isMemberKas ? "Iuran Kas Anggota" : "Pemasukan Kas");
@@ -282,15 +290,28 @@ function buildEmbed(eventType, data = {}) {
         ? `\`${formatSignedKasCurrency(data.netBalance)}\``
         : "`-`";
 
+    const rawTitle = String(data.title || "-").trim();
+    const displayTitle =
+      !isMemberKas && data.memberName
+        ? rawTitle.replace(/\s*\(\s*Dari\s*:\s*[^)]+\)\s*$/i, "").trim() || rawTitle
+        : rawTitle;
+
     return {
       description: buildEditorialDescription({
         heading: isMemberKas ? "Kas Anggota Masuk" : "Pemasukan Kas Baru",
         subtext: `${dateLabel} • ${posKasLabel} • ${categoryLabel}`,
         rows: [
           { label: "Nominal", value: `\`+${formatKasAmount(data.amount)}\`` },
-          data.memberName ? { label: "Anggota", value: String(data.memberName) } : null,
-          data.memberCid ? { label: "Citizen ID", value: `\`${String(data.memberCid)}\`` } : null,
-          { label: "Keterangan", value: String(data.title || "-") },
+          data.memberName
+            ? {
+                label: isMemberKas ? "Anggota" : "Sumber / Donatur",
+                value: String(data.memberName),
+              }
+            : null,
+          isMemberKas && data.memberCid
+            ? { label: "Citizen ID", value: `\`${String(data.memberCid)}\`` }
+            : null,
+          { label: "Keterangan", value: displayTitle },
           data.notes ? { label: "Catatan", value: String(data.notes).slice(0, 350) } : null,
           {
             label: "Pencatat",
