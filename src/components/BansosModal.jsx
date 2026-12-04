@@ -99,7 +99,7 @@ export default function BansosModal({
   const [isLoadingClaims, setIsLoadingClaims] = useState(false);
   const [recipientSearch, setRecipientSearch] = useState("");
   const [recipientFilter, setRecipientFilter] = useState("ALL"); // "ALL" | "CLAIMED" | "PENDING"
-  const [recipientProgramFilter, setRecipientProgramFilter] = useState("ALL");
+  const [recipientProgramFilter, setRecipientProgramFilter] = useState("AUTO"); // "AUTO" | programId | "ALL"
 
   // Real-time subscription to bansos claims list
   useEffect(() => {
@@ -121,14 +121,32 @@ export default function BansosModal({
     };
   }, [isOpen]);
 
-  const totalClaims = claimsList.length;
-  const claimedCount = claimsList.filter((c) => c.claimed).length;
+  // Default to the currently active program so finished/inactive programs don't mix into a new bansos
+  const effectiveRecipientProgramId = useMemo(() => {
+    if (recipientProgramFilter === "ALL") return "ALL";
+    if (recipientProgramFilter !== "AUTO") return recipientProgramFilter;
+    if (selectedProgram?.id && selectedProgram?.status === "ACTIVE") return selectedProgram.id;
+    if (activePrograms.length > 0) return activePrograms[0].id;
+    return "ALL";
+  }, [recipientProgramFilter, selectedProgram, activePrograms]);
+
+  const effectiveRecipientProgram = useMemo(
+    () => bansosPrograms.find((p) => p.id === effectiveRecipientProgramId) || null,
+    [bansosPrograms, effectiveRecipientProgramId]
+  );
+
+  const programScopedClaims = useMemo(() => {
+    if (effectiveRecipientProgramId === "ALL") return claimsList;
+    return claimsList.filter((c) => c.programId === effectiveRecipientProgramId);
+  }, [claimsList, effectiveRecipientProgramId]);
+
+  const totalClaims = programScopedClaims.length;
+  const claimedCount = programScopedClaims.filter((c) => c.claimed).length;
   const pendingCount = totalClaims - claimedCount;
 
   const filteredRecipients = useMemo(() => {
     const q = recipientSearch.trim().toLowerCase();
-    return claimsList.filter((c) => {
-      if (recipientProgramFilter !== "ALL" && c.programId !== recipientProgramFilter) return false;
+    return programScopedClaims.filter((c) => {
       if (recipientFilter === "CLAIMED" && !c.claimed) return false;
       if (recipientFilter === "PENDING" && c.claimed) return false;
       if (!q) return true;
@@ -139,7 +157,7 @@ export default function BansosModal({
       const items = Array.isArray(c.packageItems) ? c.packageItems.join(" ").toLowerCase() : "";
       return name.includes(q) || cid.includes(q) || code.includes(q) || prog.includes(q) || items.includes(q);
     });
-  }, [claimsList, recipientSearch, recipientFilter, recipientProgramFilter]);
+  }, [programScopedClaims, recipientSearch, recipientFilter]);
 
   // Form State
   const [screenshotPreview, setScreenshotPreview] = useState("");
@@ -160,6 +178,20 @@ export default function BansosModal({
 
   const fileInputRef = useRef(null);
 
+  function resetClaimForm() {
+    setScreenshotPreview("");
+    setIsScanningOcr(false);
+    setScanProgress(0);
+    setOcrSuccess(null);
+    setFullName("");
+    setCitizenId("");
+    setSex("Laki-laki");
+    setErrorMessage("");
+    setIssuedClaim(null);
+    setCopiedCode(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
   // Handle ESC key to close modal
   useEffect(() => {
     function handleKeyDown(e) {
@@ -178,7 +210,7 @@ export default function BansosModal({
   }, [isOpen]);
 
   function handleModalClose() {
-    setErrorMessage("");
+    resetClaimForm();
     if (typeof onClose === "function") {
       onClose();
     }
@@ -460,7 +492,7 @@ export default function BansosModal({
             <Users size={15} className="text-emerald-600" />
             <span>Daftar Penerima Bansos</span>
             <span className="text-[10px] font-mono font-black px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-400/70">
-              {claimsList.length}
+              {totalClaims}
             </span>
           </button>
         </div>
@@ -495,7 +527,7 @@ export default function BansosModal({
                       className="py-2.5 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 font-heading font-black text-xs uppercase border border-amber-500/70 shadow-sm flex items-center gap-2 cursor-pointer transition-all active:translate-y-0.5"
                     >
                       <Users size={16} />
-                      <span>Lihat Transparansi Penerima Bansos ({claimsList.length})</span>
+                      <span>Lihat Transparansi Penerima Bansos ({totalClaims})</span>
                     </button>
                   </div>
                 </div>
@@ -645,13 +677,22 @@ export default function BansosModal({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleModalClose}
-                    className="w-full py-3 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-black border border-amber-500/70 font-heading font-black text-xs uppercase shadow-sm active:translate-y-0.5 cursor-pointer transition-all"
-                  >
-                    Selesai & Tutup
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={resetClaimForm}
+                      className="w-full py-3 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-black border border-amber-500/70 font-heading font-black text-xs uppercase shadow-sm active:translate-y-0.5 cursor-pointer transition-all"
+                    >
+                      Kembali ke Formulir Bansos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleModalClose}
+                      className="w-full py-3 px-4 rounded-xl bg-white dark:bg-[#121622] hover:bg-slate-100 dark:hover:bg-white/10 text-slate-800 dark:text-slate-200 border border-black/20 dark:border-white/15 font-heading font-black text-xs uppercase shadow-sm active:translate-y-0.5 cursor-pointer transition-all"
+                    >
+                      Selesai &amp; Tutup
+                    </button>
+                  </div>
                 </div>
               ) : (
                 /* CLAIM FORM */
@@ -876,10 +917,16 @@ export default function BansosModal({
                   </div>
                   <div>
                     <h4 className="font-heading font-black text-xs sm:text-sm uppercase text-slate-950 dark:text-slate-100">
-                      Transparansi Penyaluran Bansos Warga
+                      {effectiveRecipientProgram
+                        ? `Daftar Penerima: ${effectiveRecipientProgram.title}`
+                        : "Transparansi Penyaluran Bansos Warga"}
                     </h4>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300 font-mono">
-                      Daftar resmi warga penerima paket bantuan sosial LSM Paguyuban Pizza Sandy Shores
+                      {effectiveRecipientProgram
+                        ? effectiveRecipientProgram.status === "ACTIVE"
+                          ? "Menampilkan penerima program bansos yang sedang aktif. Riwayat bansos sebelumnya tersedia di filter Program."
+                          : "Menampilkan arsip penerima program bansos yang telah selesai."
+                        : "Daftar resmi warga penerima paket bantuan sosial LSM Paguyuban Pizza Sandy Shores"}
                     </p>
                   </div>
                 </div>
@@ -948,23 +995,39 @@ export default function BansosModal({
 
                 {/* Program Filter Dropdown (jika ada lebih dari 1 program bansos) */}
                 {bansosPrograms.length > 1 && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[10px] font-mono font-bold uppercase text-slate-500">Program:</span>
-                    <select
-                      value={recipientProgramFilter}
-                      onChange={(e) => setRecipientProgramFilter(e.target.value)}
-                      className="select-field py-1.5 px-2.5 text-[11px] font-heading font-black cursor-pointer"
-                    >
-                      <option value="ALL">Semua Program ({claimsList.length})</option>
-                      {bansosPrograms.map((p) => {
-                        const cnt = claimsList.filter((c) => c.programId === p.id).length;
-                        return (
-                          <option key={p.id} value={p.id}>
-                            {p.title} ({cnt})
-                          </option>
-                        );
-                      })}
-                    </select>
+                  <div className="w-full sm:w-60 shrink-0">
+                    <BrutalistSelect
+                      compact
+                      ariaLabel="Filter Program Bansos"
+                      value={effectiveRecipientProgramId}
+                      onChange={(val) => setRecipientProgramFilter(val)}
+                      options={[
+                        ...[...bansosPrograms]
+                          .sort((a, b) => {
+                            const rank = (s) => (s === "ACTIVE" ? 0 : s === "INACTIVE" ? 1 : 2);
+                            return rank(a.status) - rank(b.status);
+                          })
+                          .map((p) => {
+                            const cnt = claimsList.filter((c) => c.programId === p.id).length;
+                            const statusLabel =
+                              p.status === "ACTIVE"
+                                ? "Program Aktif"
+                                : p.status === "COMPLETED"
+                                ? "Selesai (Arsip)"
+                                : "Nonaktif";
+                            return {
+                              value: p.id,
+                              label: `${p.title} (${cnt})`,
+                              subtext: statusLabel,
+                            };
+                          }),
+                        {
+                          value: "ALL",
+                          label: `Semua Program / Arsip (${claimsList.length})`,
+                          subtext: "Gabungan seluruh riwayat bansos",
+                        },
+                      ]}
+                    />
                   </div>
                 )}
 
@@ -1116,7 +1179,7 @@ export default function BansosModal({
               onClick={() => setActiveTab("recipients")}
               className="text-xs font-mono font-bold text-[#DC2626] dark:text-[#FACC15] hover:underline cursor-pointer flex items-center gap-1"
             >
-              <span>Lihat Daftar Penerima ({claimsList.length}) &rarr;</span>
+              <span>Lihat Daftar Penerima ({totalClaims}) &rarr;</span>
             </button>
           ) : (
             <button

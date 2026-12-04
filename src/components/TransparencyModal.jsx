@@ -90,6 +90,7 @@ export default function TransparencyModal({
   const [selectedBatchId, setSelectedBatchId] = useState("ACTIVE");
   const [jasraSearch, setJasraSearch] = useState("");
   const [jasraFilter, setJasraFilter] = useState("ALL"); // ALL | MEMBER | NON_MEMBER | ACTIVE | EXPIRED
+  const [selectedBansosProgramId, setSelectedBansosProgramId] = useState("AUTO"); // AUTO | programId | ALL
   const [bansosSearch, setBansosSearch] = useState("");
   const [bansosFilter, setBansosFilter] = useState("ALL"); // ALL | CLAIMED | UNCLAIMED
 
@@ -196,9 +197,27 @@ export default function TransparencyModal({
     });
   }, [unifiedDistributions, jasraFilter, jasraSearch, viewedBatch]);
 
+  // Default Bansos transparency to currently active program (archive selectable via dropdown)
+  const effectiveBansosProgramId = useMemo(() => {
+    if (selectedBansosProgramId === "ALL") return "ALL";
+    if (selectedBansosProgramId !== "AUTO") return selectedBansosProgramId;
+    const activeProg = (bansosPrograms || []).find((p) => p.status === "ACTIVE");
+    return activeProg ? activeProg.id : "ALL";
+  }, [selectedBansosProgramId, bansosPrograms]);
+
+  const selectedBansosProgram = useMemo(
+    () => (bansosPrograms || []).find((p) => p.id === effectiveBansosProgramId) || null,
+    [bansosPrograms, effectiveBansosProgramId]
+  );
+
+  const scopedBansosClaims = useMemo(() => {
+    if (effectiveBansosProgramId === "ALL") return bansosClaims || [];
+    return (bansosClaims || []).filter((claim) => claim.programId === effectiveBansosProgramId);
+  }, [bansosClaims, effectiveBansosProgramId]);
+
   // Filtered Bansos claims
   const filteredBansosClaims = useMemo(() => {
-    return (bansosClaims || []).filter((claim) => {
+    return scopedBansosClaims.filter((claim) => {
       if (bansosFilter === "CLAIMED" && !claim.claimed) return false;
       if (bansosFilter === "UNCLAIMED" && claim.claimed) return false;
 
@@ -212,7 +231,7 @@ export default function TransparencyModal({
 
       return true;
     });
-  }, [bansosClaims, bansosFilter, bansosSearch]);
+  }, [scopedBansosClaims, bansosFilter, bansosSearch]);
 
   // Derived Metrics scoped to viewedBatch
   const {
@@ -225,10 +244,10 @@ export default function TransparencyModal({
     remainingPingsan: jasraRemainingPingsan,
   } = useMemo(() => computeBatchMetrics(viewedBatch, unifiedDistributions), [viewedBatch, unifiedDistributions]);
 
-  const bansosTotalCount = bansosClaims.length;
-  const bansosClaimedCount = bansosClaims.filter((c) => c.claimed).length;
+  const bansosTotalCount = scopedBansosClaims.length;
+  const bansosClaimedCount = scopedBansosClaims.filter((c) => c.claimed).length;
   const bansosUnclaimedCount = bansosTotalCount - bansosClaimedCount;
-  const bansosTotalCashDistributed = bansosClaims
+  const bansosTotalCashDistributed = scopedBansosClaims
     .filter((c) => c.claimed)
     .reduce((sum, c) => sum + (Number(c.cashAmount) || 2500), 0);
 
@@ -348,7 +367,7 @@ export default function TransparencyModal({
                 <Gift size={15} className="text-emerald-600" />
                 <span>Bansos Warga Sandy Shores</span>
                 <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-emerald-600 text-white">
-                  {bansosClaims.length}
+                  {bansosTotalCount}
                 </span>
               </button>
             </div>
@@ -708,40 +727,87 @@ export default function TransparencyModal({
                   )}
                 </div>
 
-                {/* Filter Pills */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {[
-                    { id: "ALL", label: `Semua (${bansosClaims.length})` },
-                    { id: "CLAIMED", label: `Sudah Diserahkan (${bansosClaimedCount})` },
-                    { id: "UNCLAIMED", label: `Belum Diambil (${bansosUnclaimedCount})` },
-                  ].map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setBansosFilter(f.id)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-heading font-black border transition-all cursor-pointer ${
-                        bansosFilter === f.id
-                          ? "bg-[#FACC15] text-[#111827] border-amber-500/80 shadow-sm"
-                          : "bg-white dark:bg-white/5 text-slate-700 dark:text-slate-300 border-black/15 dark:border-white/15 hover:border-[#FACC15]/70"
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
+                {/* Program Filter + Status Pills */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {bansosPrograms.length > 0 && (
+                    <div className="w-full sm:w-64 shrink-0">
+                      <BrutalistSelect
+                        compact
+                        ariaLabel="Filter Program Bansos"
+                        value={effectiveBansosProgramId}
+                        onChange={(val) => setSelectedBansosProgramId(val)}
+                        options={[
+                          ...[...bansosPrograms]
+                            .sort((a, b) => {
+                              const rank = (s) => (s === "ACTIVE" ? 0 : s === "INACTIVE" ? 1 : 2);
+                              return rank(a.status) - rank(b.status);
+                            })
+                            .map((p) => {
+                              const cnt = (bansosClaims || []).filter((c) => c.programId === p.id).length;
+                              const statusLabel =
+                                p.status === "ACTIVE"
+                                  ? "Program Aktif"
+                                  : p.status === "COMPLETED"
+                                  ? "Selesai (Arsip)"
+                                  : "Nonaktif";
+                              return {
+                                value: p.id,
+                                label: `${p.title} (${cnt})`,
+                                subtext: statusLabel,
+                              };
+                            }),
+                          {
+                            value: "ALL",
+                            label: `Semua Program / Arsip (${bansosClaims.length})`,
+                            subtext: "Gabungan seluruh riwayat bansos",
+                          },
+                        ]}
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { id: "ALL", label: `Semua (${bansosTotalCount})` },
+                      { id: "CLAIMED", label: `Sudah Diserahkan (${bansosClaimedCount})` },
+                      { id: "UNCLAIMED", label: `Belum Diambil (${bansosUnclaimedCount})` },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setBansosFilter(f.id)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-heading font-black border transition-all cursor-pointer ${
+                          bansosFilter === f.id
+                            ? "bg-[#FACC15] text-[#111827] border-amber-500/80 shadow-sm"
+                            : "bg-white dark:bg-white/5 text-slate-700 dark:text-slate-300 border-black/15 dark:border-white/15 hover:border-[#FACC15]/70"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
               {/* Tabel Bansos */}
               <div className="card-brutal bg-white dark:bg-[#121622] border border-black/15 dark:border-white/15 overflow-hidden">
-                <div className="p-3.5 border-b border-black/10 dark:border-white/10 flex items-center justify-between">
+                <div className="p-3.5 border-b border-black/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-heading font-black text-xs uppercase text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                    <span>DAFTAR PENYALURAN BANTUAN SOSIAL WARGA</span>
+                    <span>
+                      {selectedBansosProgram
+                        ? selectedBansosProgram.title
+                        : "DAFTAR PENYALURAN BANTUAN SOSIAL WARGA"}
+                    </span>
                     <span className="text-[10px] font-mono text-slate-500">
                       ({filteredBansosClaims.length} kupon)
                     </span>
                   </span>
                   <span className="text-[10px] font-mono font-bold text-slate-500">
-                    Bantuan: 1 Makanan + $2.500 USD
+                    {selectedBansosProgram
+                      ? selectedBansosProgram.status === "ACTIVE"
+                        ? "Program Aktif"
+                        : "Arsip Program Selesai"
+                      : "Semua Program Bansos"}
                   </span>
                 </div>
 

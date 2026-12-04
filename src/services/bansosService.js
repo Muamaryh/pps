@@ -251,16 +251,17 @@ export async function saveBansosProgramCloud(programData) {
   const programId =
     programData.id || "bns-" + Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
 
+  const isCompleted = programData.status === "COMPLETED";
   const payload = {
     ...programData,
     id: programId,
     title: String(programData.title || "").trim(),
     tagline: String(programData.tagline || "").trim(),
-    status: programData.status || "ACTIVE",
+    status: isCompleted ? "COMPLETED" : programData.status || "ACTIVE",
     items: Array.isArray(programData.items) ? programData.items : [],
     totalCash: Number(programData.totalCash) || 0,
     rules: Array.isArray(programData.rules) ? programData.rules : [],
-    showMessengerNotification: programData.showMessengerNotification !== false,
+    showMessengerNotification: isCompleted ? false : programData.showMessengerNotification !== false,
     messengerHeading: programData.messengerHeading || programData.title || "Bansos Warga Sandy Shores",
     messengerMessage: programData.messengerMessage || "",
     pillLabel: programData.pillLabel || "",
@@ -311,9 +312,14 @@ export async function deleteBansosProgramCloud(programId) {
 }
 
 /**
- * Toggle Status of Bansos Program (ACTIVE <-> INACTIVE)
+ * Toggle Status of Bansos Program (ACTIVE <-> INACTIVE).
+ * Programs marked COMPLETED are permanently locked and cannot be re-activated.
  */
 export async function toggleBansosProgramStatusCloud(programId, currentStatus) {
+  if (currentStatus === "COMPLETED") {
+    throw new Error("Program bansos yang sudah selesai tidak dapat diaktifkan kembali.");
+  }
+
   const nextStatus = currentStatus === "ACTIVE" ? "INACTIVE" : "ACTIVE";
   const updatedAt = Date.now();
 
@@ -333,6 +339,34 @@ export async function toggleBansosProgramStatusCloud(programId, currentStatus) {
   } catch {}
 
   return nextStatus;
+}
+
+/**
+ * Permanently mark a Bansos Program as COMPLETED (locked archive, cannot be re-activated)
+ */
+export async function completeBansosProgramCloud(programId) {
+  const now = Date.now();
+  const patch = {
+    status: "COMPLETED",
+    showMessengerNotification: false,
+    completedAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    const docRef = doc(getBansosDb(), ...BANSOS_PROGRAMS_COL_PATH, programId);
+    await setDoc(docRef, patch, { merge: true });
+  } catch (err) {
+    console.warn("Gagal menyelesaikan program bansos di cloud:", err);
+  }
+
+  try {
+    const current = JSON.parse(localStorage.getItem(BANSOS_PROGRAMS_STORAGE_KEY) || "[]");
+    const updated = current.map((p) => (p.id === programId ? { ...p, ...patch } : p));
+    localStorage.setItem(BANSOS_PROGRAMS_STORAGE_KEY, JSON.stringify(updated));
+  } catch {}
+
+  return patch;
 }
 
 // ==========================================================================
@@ -428,7 +462,9 @@ export async function submitBansosClaimCloud(claimData) {
   const targetProgram = programs.find((p) => p.id === targetProgramId);
   if (targetProgram && targetProgram.status !== "ACTIVE") {
     throw new Error(
-      `Program bantuan sosial "${targetProgram.title || "ini"}" saat ini sedang ditutup atau dinonaktifkan oleh pengurus.`
+      targetProgram.status === "COMPLETED"
+        ? `Program bantuan sosial "${targetProgram.title || "ini"}" telah selesai dan ditutup permanen oleh pengurus.`
+        : `Program bantuan sosial "${targetProgram.title || "ini"}" saat ini sedang ditutup atau dinonaktifkan oleh pengurus.`
     );
   }
 
@@ -614,6 +650,57 @@ export async function deleteBansosClaimCloud(claimId) {
   } catch {}
 
   return true;
+}
+
+/**
+ * Purge KTP photos (screenshotUrl) from all claims of a finished/inactive Bansos program
+ * to save Firestore storage & bandwidth while keeping all transparency records intact.
+ */
+export async function purgeBansosKtpPhotosCloud(programId, claimsList = null) {
+  if (!programId) throw new Error("ID program bansos tidak valid.");
+
+  const sourceList = Array.isArray(claimsList) ? claimsList : await loadBansosClaimsCloud();
+  const targets = sourceList.filter(
+    (c) => c.programId === programId && typeof c.screenshotUrl === "string" && c.screenshotUrl.trim().length > 0
+  );
+
+  if (targets.length === 0) {
+    return { purgedCount: 0, freedKB: 0 };
+  }
+
+  const now = Date.now();
+  const totalBytes = targets.reduce((sum, c) => sum + String(c.screenshotUrl || "").length, 0);
+  const dbInstance = getBansosDb();
+
+  // Process in bounded parallel batches of 20 to avoid overwhelming Firestore
+  const CHUNK_SIZE = 20;
+  for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+    const batch = targets.slice(i, i + CHUNK_SIZE);
+    await Promise.all(
+      batch.map((claim) => {
+        const docRef = doc(dbInstance, ...BANSOS_COL_PATH, claim.id);
+        return setDoc(docRef, { screenshotUrl: "", ktpPurgedAt: now }, { merge: true });
+      })
+    );
+  }
+
+  // Update local cache
+  try {
+    const cached = localStorage.getItem(BANSOS_STORAGE_KEY);
+    if (cached) {
+      const targetIds = new Set(targets.map((t) => t.id));
+      const list = JSON.parse(cached);
+      const updated = list.map((c) =>
+        targetIds.has(c.id) ? { ...c, screenshotUrl: "", ktpPurgedAt: now } : c
+      );
+      localStorage.setItem(BANSOS_STORAGE_KEY, JSON.stringify(updated));
+    }
+  } catch {}
+
+  return {
+    purgedCount: targets.length,
+    freedKB: Math.max(1, Math.round(totalBytes / 1024)),
+  };
 }
 
 /**

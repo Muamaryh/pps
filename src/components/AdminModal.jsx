@@ -43,6 +43,12 @@ import {
 } from "../services/memberService";
 import { scanKtpImage, getGeminiApiKey, resolveGeminiApiKey, setGeminiApiKey } from "../utils/ktpOcr";
 import {
+  isValidPhotoLinkInput,
+  normalizeCatboxProxyUrl,
+  importImageUrlToCatbox,
+  importImageUrlsToCatbox,
+} from "../utils/catboxUpload";
+import {
   DEFAULT_DISCORD_WEBHOOK_CONFIG,
   getDiscordWebhookConfig,
   updateDiscordWebhookConfig,
@@ -70,6 +76,8 @@ import {
   saveBansosProgramCloud,
   deleteBansosProgramCloud,
   toggleBansosProgramStatusCloud,
+  completeBansosProgramCloud,
+  purgeBansosKtpPhotosCloud,
   DEFAULT_BANSOS_PROGRAM,
 } from "../services/bansosService";
 import { hashPassword, verifyPassword, verifyPersonalCredential, getLockoutState, recordFailedAttempt, resetLockoutState, DEFAULT_ADMIN_HASH, DEFAULT_ADMIN_PIN, DEFAULT_PIN_HASH, MAX_ATTEMPTS, LOCKOUT_DURATION_SECONDS } from "../utils/security";
@@ -633,7 +641,8 @@ export default function AdminModal({
   const [bansosSubTab, setBansosSubTab] = useState("programs_manage"); // "programs_manage" | "claims_data"
   const [editingBansosProgram, setEditingBansosProgram] = useState(null); // null or object when modal open
   const [isSavingBansosProgram, setIsSavingBansosProgram] = useState(false);
-  const [selectedBansosProgramFilter, setSelectedBansosProgramFilter] = useState("ALL");
+  const [selectedBansosProgramFilter, setSelectedBansosProgramFilter] = useState("AUTO");
+  const [purgingBansosKtpProgramId, setPurgingBansosKtpProgramId] = useState(null);
 
   useEffect(() => {
     if (Array.isArray(externalBansosPrograms) && externalBansosPrograms.length > 0) {
@@ -734,6 +743,8 @@ export default function AdminModal({
     isOpen: false,
     galleryIndex: null,
     rawInput: "",
+    isImporting: false,
+    progress: null,
   });
 
   // Tab Pengurus & Divisi: Modal Foto Profil via Link HD
@@ -744,6 +755,7 @@ export default function AdminModal({
     subIndex: null,
     targetLabel: "",
     urlInput: "",
+    isImporting: false,
   });
 
   const [memberTabSubView, setMemberTabSubView] = useState("members"); // 'members' | 'external_jasra'
@@ -1418,6 +1430,10 @@ export default function AdminModal({
   }
 
   async function handleToggleBansosProgramStatus(programId, currentStatus) {
+    if (currentStatus === "COMPLETED") {
+      onShowToast("Program bansos yang sudah selesai terkunci permanen dan tidak bisa diaktifkan lagi.", "info");
+      return;
+    }
     try {
       const nextStatus = await toggleBansosProgramStatusCloud(programId, currentStatus);
       setBansosPrograms((prev) =>
@@ -1428,11 +1444,81 @@ export default function AdminModal({
         "success"
       );
     } catch (err) {
-      onShowToast("Gagal mengubah status program bansos.", "error");
+      onShowToast(err?.message || "Gagal mengubah status program bansos.", "error");
     }
   }
 
+  function handleCompleteBansosProgram(prog) {
+    if (!prog || prog.status === "COMPLETED") return;
+    setConfirmModal({
+      isOpen: true,
+      title: "Selesaikan Program Bansos?",
+      message: `Program "${prog.title}" akan ditandai SELESAI dan dikunci permanen sebagai arsip. Setelah selesai, program ini tidak bisa diaktifkan kembali dan pop-up akan otomatis dimatikan. Lanjutkan?`,
+      confirmText: "Ya, Selesaikan Permanen",
+      cancelText: "Batal",
+      variant: "warning",
+      onConfirm: async () => {
+        try {
+          const patch = await completeBansosProgramCloud(prog.id);
+          setBansosPrograms((prev) =>
+            prev.map((p) => (p.id === prog.id ? { ...p, ...patch } : p))
+          );
+          onShowToast(`Program "${prog.title}" telah ditandai SELESAI dan terkunci permanen.`, "success");
+        } catch (err) {
+          console.error("Gagal menyelesaikan program bansos:", err);
+          onShowToast("Gagal menandai program bansos sebagai selesai.", "error");
+        }
+      },
+    });
+  }
+
+  function handlePurgeBansosKtpPhotos(prog, ktpClaims = []) {
+    if (!prog || ktpClaims.length === 0 || purgingBansosKtpProgramId) return;
+    const totalKB = Math.max(
+      1,
+      Math.round(ktpClaims.reduce((sum, c) => sum + String(c.screenshotUrl || "").length, 0) / 1024)
+    );
+    const sizeText = totalKB >= 1024 ? `${(totalKB / 1024).toFixed(2)} MB` : `${totalKB} KB`;
+
+    setConfirmModal({
+      isOpen: true,
+      title: "Hapus Foto KTP Program Bansos?",
+      message: `Hapus ${ktpClaims.length} foto KTP (~${sizeText}) dari program "${prog.title}" untuk menghemat ruang database? Data penerima (Nama IC, CID, Kode Kupon, dan status penyaluran) tetap tersimpan utuh di arsip transparansi.`,
+      confirmText: `Ya, Hapus ${ktpClaims.length} Foto KTP`,
+      cancelText: "Batal",
+      variant: "danger",
+      onConfirm: async () => {
+        setPurgingBansosKtpProgramId(prog.id);
+        try {
+          const { purgedCount, freedKB } = await purgeBansosKtpPhotosCloud(prog.id, bansosClaims);
+          const freedText = freedKB >= 1024 ? `${(freedKB / 1024).toFixed(2)} MB` : `${freedKB} KB`;
+          const now = Date.now();
+          setBansosClaims((prev) =>
+            prev.map((c) =>
+              c.programId === prog.id && c.screenshotUrl
+                ? { ...c, screenshotUrl: "", ktpPurgedAt: now }
+                : c
+            )
+          );
+          onShowToast(
+            `${purgedCount} foto KTP dari "${prog.title}" berhasil dibersihkan (~${freedText} dihemat)!`,
+            "success"
+          );
+        } catch (err) {
+          console.error("Gagal membersihkan foto KTP bansos:", err);
+          onShowToast("Gagal menghapus foto KTP bansos. Coba lagi.", "error");
+        } finally {
+          setPurgingBansosKtpProgramId(null);
+        }
+      },
+    });
+  }
+
   async function handleToggleBansosProgramMessenger(prog) {
+    if (prog?.status === "COMPLETED") {
+      onShowToast("Program yang sudah selesai tidak dapat mengaktifkan pop-up.", "info");
+      return;
+    }
     try {
       const nextVal = prog.showMessengerNotification === false;
       await saveBansosProgramCloud({
@@ -3530,7 +3616,7 @@ export default function AdminModal({
 
   function handleOpenOrgPhotoLinkModal({ targetType, memberIndex = null, subIndex = null, targetLabel = "", currentPhoto = "" }) {
     const initialUrl =
-      typeof currentPhoto === "string" && /^https?:\/\//i.test(currentPhoto.trim())
+      typeof currentPhoto === "string" && isValidPhotoLinkInput(currentPhoto)
         ? currentPhoto.trim()
         : "";
     setOrgPhotoLinkModal({
@@ -3540,52 +3626,63 @@ export default function AdminModal({
       subIndex,
       targetLabel,
       urlInput: initialUrl,
+      isImporting: false,
     });
   }
 
-  function handleConfirmOrgPhotoLink(e) {
+  async function handleConfirmOrgPhotoLink(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (orgPhotoLinkModal.isImporting) return;
+
     const cleanUrl = String(orgPhotoLinkModal.urlInput || "")
       .trim()
       .replace(/^[<("']+|[>)"']+$/g, "");
 
-    if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrl)) {
+    if (!isValidPhotoLinkInput(cleanUrl)) {
       onShowToast("URL foto tidak valid! Pastikan diawali http:// atau https://", "error");
       return;
     }
 
-    if (orgPhotoLinkModal.targetType === "member" && orgPhotoLinkModal.memberIndex !== null) {
-      handleMemberChange(orgPhotoLinkModal.memberIndex, "photo", cleanUrl);
-      onShowToast("Link foto profil pengurus HD berhasil dipasang!", "success");
-    } else if (
-      orgPhotoLinkModal.targetType === "subMember" &&
-      orgPhotoLinkModal.memberIndex !== null &&
-      orgPhotoLinkModal.subIndex !== null
-    ) {
+    const { targetType, memberIndex, subIndex } = orgPhotoLinkModal;
+    setOrgPhotoLinkModal((prev) => ({ ...prev, isImporting: true }));
+
+    const uploaded = await importImageUrlToCatbox(cleanUrl);
+    if (!uploaded.ok || !uploaded.url) {
+      setOrgPhotoLinkModal((prev) => ({ ...prev, isImporting: false }));
+      onShowToast(uploaded.error || "Gagal menyimpan foto ke Catbox.", "error");
+      return;
+    }
+
+    const permanentUrl = uploaded.url;
+
+    if (targetType === "member" && memberIndex !== null) {
+      handleMemberChange(memberIndex, "photo", permanentUrl);
+      onShowToast("Foto profil pengurus HD berhasil disimpan permanen ke Catbox!", "success");
+    } else if (targetType === "subMember" && memberIndex !== null && subIndex !== null) {
       setFormData((prev) => {
         const newOrg = [...prev.org];
-        const currentSubs = Array.isArray(newOrg[orgPhotoLinkModal.memberIndex]?.subMembers)
-          ? [...newOrg[orgPhotoLinkModal.memberIndex].subMembers]
-          : getSubMembers(newOrg[orgPhotoLinkModal.memberIndex]).map((s) => ({ ...s }));
-        if (currentSubs[orgPhotoLinkModal.subIndex]) {
-          currentSubs[orgPhotoLinkModal.subIndex] = {
-            ...currentSubs[orgPhotoLinkModal.subIndex],
-            photo: cleanUrl,
+        const currentSubs = Array.isArray(newOrg[memberIndex]?.subMembers)
+          ? [...newOrg[memberIndex].subMembers]
+          : getSubMembers(newOrg[memberIndex]).map((s) => ({ ...s }));
+        if (currentSubs[subIndex]) {
+          currentSubs[subIndex] = {
+            ...currentSubs[subIndex],
+            photo: permanentUrl,
           };
-          newOrg[orgPhotoLinkModal.memberIndex] = {
-            ...newOrg[orgPhotoLinkModal.memberIndex],
+          newOrg[memberIndex] = {
+            ...newOrg[memberIndex],
             subMembers: currentSubs,
           };
         }
         return { ...prev, org: newOrg };
       });
-      onShowToast("Link foto staf divisi HD berhasil dipasang!", "success");
-    } else if (orgPhotoLinkModal.targetType === "addDivision") {
+      onShowToast("Foto staf divisi HD berhasil disimpan permanen ke Catbox!", "success");
+    } else if (targetType === "addDivision") {
       setAddDivisionModal((prev) => ({
         ...prev,
-        photo: cleanUrl,
+        photo: permanentUrl,
       }));
-      onShowToast("Link foto kepala divisi HD siap disimpan!", "success");
+      onShowToast("Foto kepala divisi HD berhasil disimpan permanen ke Catbox!", "success");
     }
 
     setOrgPhotoLinkModal({
@@ -3595,6 +3692,7 @@ export default function AdminModal({
       subIndex: null,
       targetLabel: "",
       urlInput: "",
+      isImporting: false,
     });
   }
 
@@ -3676,7 +3774,7 @@ export default function AdminModal({
 
   function parseBulkPhotoUrls(rawText, existingPhotos = []) {
     const existingSet = new Set(
-      (existingPhotos || []).map((u) => String(u || "").trim())
+      (existingPhotos || []).map((u) => normalizeCatboxProxyUrl(u))
     );
     const seen = new Set();
     const validUrls = [];
@@ -3689,16 +3787,17 @@ export default function AdminModal({
       .filter(Boolean);
 
     for (const token of tokens) {
-      if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(token)) {
+      if (!isValidPhotoLinkInput(token)) {
         invalidCount++;
         continue;
       }
-      if (existingSet.has(token) || seen.has(token)) {
+      const normalized = normalizeCatboxProxyUrl(token);
+      if (existingSet.has(normalized) || seen.has(normalized)) {
         duplicateCount++;
         continue;
       }
-      seen.add(token);
-      validUrls.push(token);
+      seen.add(normalized);
+      validUrls.push(normalized);
     }
 
     return { validUrls, duplicateCount, invalidCount };
@@ -3815,11 +3914,15 @@ export default function AdminModal({
       isOpen: true,
       galleryIndex: index,
       rawInput: "",
+      isImporting: false,
+      progress: null,
     });
   }
 
-  function handleConfirmBulkPhotoUrls(e) {
+  async function handleConfirmBulkPhotoUrls(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (bulkPhotoLinkModal.isImporting) return;
+
     const targetIdx = bulkPhotoLinkModal.galleryIndex;
     if (targetIdx === null || targetIdx === undefined) return;
     const currentItem = formData?.gallery?.[targetIdx];
@@ -3838,27 +3941,86 @@ export default function AdminModal({
       return;
     }
 
-    setFormData((prev) => {
-      const newGal = [...prev.gallery];
-      const item = { ...newGal[targetIdx] };
-      const existingPhotos = Array.isArray(item.photos) && item.photos.length > 0
-        ? [...item.photos]
-        : item.photo
-        ? [item.photo]
-        : [];
-      const merged = [...existingPhotos, ...validUrls];
-      item.photos = merged;
-      item.photo = merged[0];
-      newGal[targetIdx] = item;
-      return { ...prev, gallery: newGal };
+    setBulkPhotoLinkModal((prev) => ({
+      ...prev,
+      isImporting: true,
+      progress: { done: 0, total: validUrls.length },
+    }));
+
+    const importResults = await importImageUrlsToCatbox(validUrls, {
+      concurrency: 3,
+      onProgress: (done, total) => {
+        setBulkPhotoLinkModal((prev) => ({
+          ...prev,
+          progress: { done, total },
+        }));
+      },
     });
 
-    setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" });
+    const succeededUrls = [];
+    const failedItems = [];
+    for (const res of importResults) {
+      if (res?.ok && res.url) {
+        succeededUrls.push(res.url);
+      } else {
+        failedItems.push(res);
+      }
+    }
+
+    if (succeededUrls.length > 0) {
+      setFormData((prev) => {
+        const newGal = [...prev.gallery];
+        const item = { ...newGal[targetIdx] };
+        const existingPhotos = Array.isArray(item.photos) && item.photos.length > 0
+          ? [...item.photos]
+          : item.photo
+          ? [item.photo]
+          : [];
+        const existingSet = new Set(existingPhotos.map((u) => normalizeCatboxProxyUrl(u)));
+        const freshUrls = succeededUrls.filter((u) => !existingSet.has(u));
+        const merged = [...existingPhotos, ...freshUrls];
+        item.photos = merged;
+        item.photo = merged[0];
+        newGal[targetIdx] = item;
+        return { ...prev, gallery: newGal };
+      });
+    }
+
+    if (failedItems.length > 0) {
+      const failedUrlsText = failedItems
+        .map((item) => item?.originalUrl)
+        .filter(Boolean)
+        .join("\n");
+      setBulkPhotoLinkModal((prev) => ({
+        ...prev,
+        rawInput: failedUrlsText,
+        isImporting: false,
+        progress: null,
+      }));
+      const firstError = failedItems[0]?.error || "Link gagal diimpor ke Catbox.";
+      if (succeededUrls.length > 0) {
+        onShowToast(
+          `${succeededUrls.length} foto tersimpan ke Catbox, ${failedItems.length} link gagal (${firstError}).`,
+          "warning"
+        );
+      } else {
+        onShowToast(firstError, "error");
+      }
+      return;
+    }
+
+    setBulkPhotoLinkModal({
+      isOpen: false,
+      galleryIndex: null,
+      rawInput: "",
+      isImporting: false,
+      progress: null,
+    });
     const skippedNotes = [];
     if (duplicateCount > 0) skippedNotes.push(`${duplicateCount} duplikat`);
     if (invalidCount > 0) skippedNotes.push(`${invalidCount} tidak valid`);
     const suffix = skippedNotes.length > 0 ? ` (${skippedNotes.join(", ")} dilewati)` : "";
-    onShowToast(`${validUrls.length} link foto HD berhasil ditambahkan${suffix}!`, "success");
+    onShowToast(`${succeededUrls.length} foto HD berhasil disimpan permanen ke Catbox${suffix}!`, "success");
   }
 
   function handleRemoveGalleryPhoto(galleryIdx, photoIdx) {
@@ -8423,30 +8585,32 @@ export default function AdminModal({
               {activeTab === "event_db" && (
                 <div className="flex flex-col gap-4">
                   {/* Sub-Nav Pills: 1. Kelola Event & 2. Data Pendaftar */}
-                  <div className="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-black/10 dark:border-white/10">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-black/10 dark:border-white/10">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={() => setEventSubTab("events_manage")}
-                        className={`btn py-1.5 px-3.5 text-xs font-heading font-black border border-black/20 dark:border-white/15 transition-all cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl text-xs font-heading font-black border transition-all cursor-pointer ${
                           eventSubTab === "events_manage"
-                            ? "bg-[#FACC15] text-slate-950 shadow-xs"
-                            : "bg-white dark:bg-[#1A1D26] text-slate-700 dark:text-slate-300 hover:bg-slate-100"
+                            ? "bg-[#FACC15] text-slate-950 border-amber-500/80 shadow-xs"
+                            : "bg-white dark:bg-[#1A1D26] text-slate-700 dark:text-slate-300 border-black/15 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5"
                         }`}
                       >
-                        <span>🎯 Kelola Event & Bikin Baru ({eventsList.length})</span>
+                        <Ticket size={14} className={eventSubTab === "events_manage" ? "text-[#DC2626]" : "text-amber-600"} />
+                        <span>Kelola Event &amp; Bikin Baru ({eventsList.length})</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => setEventSubTab("registrations")}
-                        className={`btn py-1.5 px-3.5 text-xs font-heading font-black border border-black/20 dark:border-white/15 transition-all cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl text-xs font-heading font-black border transition-all cursor-pointer ${
                           eventSubTab === "registrations"
-                            ? "bg-[#FACC15] text-slate-950 shadow-xs"
-                            : "bg-white dark:bg-[#1A1D26] text-slate-700 dark:text-slate-300 hover:bg-slate-100"
+                            ? "bg-[#FACC15] text-slate-950 border-amber-500/80 shadow-xs"
+                            : "bg-white dark:bg-[#1A1D26] text-slate-700 dark:text-slate-300 border-black/15 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5"
                         }`}
                       >
-                        <span>📋 Data Pendaftar Peserta ({eventRegistrations.length})</span>
+                        <ClipboardCheck size={14} className={eventSubTab === "registrations" ? "text-[#DC2626]" : "text-emerald-600"} />
+                        <span>Data Pendaftar Peserta ({eventRegistrations.length})</span>
                       </button>
                     </div>
 
@@ -8454,10 +8618,10 @@ export default function AdminModal({
                       <button
                         type="button"
                         onClick={handleOpenAddEvent}
-                        className="btn py-2 px-3.5 bg-[#DC2626] hover:bg-[#B91C1C] text-white font-heading font-black text-xs uppercase border border-black/20 dark:border-white/15 shadow-xs flex items-center gap-1.5 active:translate-x-0.5 active:translate-y-0.5 cursor-pointer"
+                        className="py-2 px-3.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-heading font-black text-xs uppercase border border-red-500/70 shadow-xs flex items-center gap-1.5 active:translate-y-0.5 transition-all cursor-pointer"
                       >
-                        <Plus size={16} className="text-[#FACC15]" />
-                        <span>+ Buat Event Baru</span>
+                        <Plus size={15} className="text-[#FACC15]" />
+                        <span>Buat Event Baru</span>
                       </button>
                     )}
                   </div>
@@ -8466,34 +8630,34 @@ export default function AdminModal({
                   {eventSubTab === "events_manage" && (
                     <div className="flex flex-col gap-4">
                       {/* Banner Info */}
-                      <div className="card-brutal p-4 bg-[var(--card-bg)] border border-black/15 dark:border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="p-4 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded bg-[#FACC15] border border-black/20 dark:border-white/15 flex items-center justify-center text-slate-950 shadow-xs shrink-0">
-                            <Ticket size={20} />
+                          <div className="w-10 h-10 rounded-xl bg-[#FACC15] border border-amber-500/70 flex items-center justify-center text-slate-950 shadow-xs shrink-0">
+                            <Ticket size={20} className="text-[#DC2626]" />
                           </div>
                           <div>
                             <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
-                              Daftar Event & Pengaturan Pendaftaran ({eventsList.length})
+                              Daftar Event &amp; Pengaturan Pendaftaran ({eventsList.length})
                             </h4>
                             <p className="text-xs text-slate-600 dark:text-slate-400">
-                              Buka/tutup pendaftaran langsung lewat tombol 1-klik, sesuaikan biaya & syarat, atau tambah event baru tanpa ubah kode program.
+                              Buka/tutup pendaftaran langsung lewat tombol 1-klik, sesuaikan biaya &amp; syarat, atau tambah event baru tanpa ubah kode program.
                             </p>
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={handleOpenAddEvent}
-                          className="btn py-2 px-4 bg-[#FACC15] hover:bg-yellow-400 text-slate-950 font-heading font-black text-xs uppercase border border-black/20 dark:border-white/15 shadow-xs flex items-center gap-1.5 self-start md:self-auto cursor-pointer"
+                          className="py-2 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 font-heading font-black text-xs uppercase border border-amber-500/70 shadow-xs flex items-center gap-1.5 self-start md:self-auto active:translate-y-0.5 transition-all cursor-pointer shrink-0"
                         >
-                          <Plus size={15} />
-                          <span>+ Buat Event Baru</span>
+                          <Plus size={15} className="text-[#DC2626]" />
+                          <span>Buat Event Baru</span>
                         </button>
                       </div>
 
                       {/* Grid Event Cards */}
                       {eventsList.length === 0 ? (
-                        <div className="card-brutal p-8 sm:p-10 bg-white dark:bg-[#1A1D26] border border-black/15 dark:border-white/10 text-center flex flex-col items-center justify-center gap-3">
-                          <div className="w-14 h-14 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-black/20 dark:border-white/15 flex items-center justify-center text-[#DC2626] dark:text-[#FACC15] shadow-xs">
+                        <div className="p-8 sm:p-10 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 text-center flex flex-col items-center justify-center gap-3">
+                          <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-400/50 flex items-center justify-center text-[#DC2626] dark:text-[#FACC15] shadow-xs">
                             <Ticket size={28} />
                           </div>
                           <div>
@@ -8507,10 +8671,10 @@ export default function AdminModal({
                           <button
                             type="button"
                             onClick={handleOpenAddEvent}
-                            className="btn py-2.5 px-4 bg-[#FACC15] hover:bg-yellow-400 text-slate-950 font-heading font-black text-xs uppercase border border-black/20 dark:border-white/15 shadow-xs flex items-center gap-1.5 cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
+                            className="py-2.5 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 font-heading font-black text-xs uppercase border border-amber-500/70 shadow-xs flex items-center gap-1.5 cursor-pointer active:translate-y-0.5 transition-all"
                           >
                             <Plus size={16} className="text-[#DC2626]" />
-                            <span>+ Buat Event Baru Sekarang</span>
+                            <span>Buat Event Baru Sekarang</span>
                           </button>
                         </div>
                       ) : (
@@ -8534,24 +8698,26 @@ export default function AdminModal({
                           return (
                             <div
                               key={evt.id}
-                              className="card-brutal p-4 bg-white dark:bg-[#1A1D26] border border-black/15 dark:border-white/10 shadow-md flex flex-col justify-between gap-3 relative"
+                              className="p-4 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col justify-between gap-3.5 relative"
                             >
                               {/* Header Card: Status & Prefix */}
-                              <div className="flex items-center justify-between gap-2 pb-2 border-b border-black/10 dark:border-white/10">
-                                <div className="flex items-center gap-2">
+                              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-black/10 dark:border-white/10 flex-wrap">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                   <span
-                                    className={`px-2.5 py-0.5 rounded text-[10px] font-mono font-black text-white border border-black shadow-xs ${
-                                      isOpen ? "bg-emerald-600" : "bg-red-600"
+                                    className={`px-2.5 py-0.5 rounded-lg text-[10px] font-mono font-black text-white border ${
+                                      isOpen
+                                        ? "bg-emerald-600 border-emerald-500/70"
+                                        : "bg-rose-600 border-rose-500/70"
                                     }`}
                                   >
                                     {isOpen ? "PENDAFTARAN DIBUKA" : "PENDAFTARAN DITUTUP"}
                                   </span>
-                                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-black/30 rounded">
+                                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-slate-100 dark:bg-[#14161F] text-slate-700 dark:text-slate-300 border border-black/10 dark:border-white/10 rounded-lg">
                                     TIKET: {evt.ticketPrefix || "PZR"}-XXXX
                                   </span>
                                 </div>
 
-                                <span className="text-xs font-mono font-black text-slate-900 dark:text-slate-100 bg-[#FACC15]/30 dark:bg-[#FACC15]/20 px-2 py-0.5 rounded border border-black/20">
+                                <span className="text-xs font-mono font-black text-slate-900 dark:text-slate-100 bg-amber-100/70 dark:bg-[#FACC15]/15 px-2.5 py-0.5 rounded-lg border border-amber-400/50">
                                   {evt.entryFee || "$10.000 USD"}
                                 </span>
                               </div>
@@ -8566,38 +8732,38 @@ export default function AdminModal({
                                 </p>
                                 {evt.tagline && (
                                   <p className="text-[11px] text-slate-500 italic mt-0.5">
-                                    "{evt.tagline}"
+                                    &quot;{evt.tagline}&quot;
                                   </p>
                                 )}
                               </div>
 
                               {/* Rules & Config Chips */}
                               <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-mono">
-                                <span className={`px-1.5 py-0.5 rounded border ${
+                                <span className={`px-2 py-0.5 rounded-lg border ${
                                   evt.requireOcr !== false
-                                    ? "bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-300 border-purple-300"
-                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 border-slate-300"
+                                    ? "bg-purple-50 dark:bg-purple-950/50 text-purple-800 dark:text-purple-300 border-purple-300/70 dark:border-purple-700/50"
+                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-black/10 dark:border-white/10"
                                 }`}>
                                   {evt.requireOcr !== false ? "✓ Scan OCR KTP" : "Tanpa OCR"}
                                 </span>
-                                <span className={`px-1.5 py-0.5 rounded border ${
+                                <span className={`px-2 py-0.5 rounded-lg border ${
                                   evt.requireCivilianOnly !== false
-                                    ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border-emerald-300"
-                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 border-slate-300"
+                                    ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-300/70 dark:border-emerald-700/50"
+                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-black/10 dark:border-white/10"
                                 }`}>
                                   {evt.requireCivilianOnly !== false ? "✓ Khusus Civilian" : "Bebas Job"}
                                 </span>
-                                <span className={`px-1.5 py-0.5 rounded border ${
+                                <span className={`px-2 py-0.5 rounded-lg border ${
                                   evt.requireNoGangOnly !== false
-                                    ? "bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 border-blue-300"
-                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 border-slate-300"
+                                    ? "bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 border-sky-300/70 dark:border-sky-700/50"
+                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-black/10 dark:border-white/10"
                                 }`}>
                                   {evt.requireNoGangOnly !== false ? "✓ No Gang" : "Bebas Gang"}
                                 </span>
-                                <span className={`px-1.5 py-0.5 rounded border ${
+                                <span className={`px-2 py-0.5 rounded-lg border ${
                                   evt.showMessengerNotification !== false
-                                    ? "bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border-amber-300"
-                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 border-slate-300"
+                                    ? "bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300/70 dark:border-amber-700/50"
+                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-black/10 dark:border-white/10"
                                 }`}>
                                   {evt.showMessengerNotification !== false ? "✓ Notif Pop-up On" : "Pop-up Off"}
                                 </span>
@@ -8605,14 +8771,14 @@ export default function AdminModal({
 
                               {/* Preview Syarat Wajib Peserta */}
                               {Array.isArray(evt.requirements) && evt.requirements.length > 0 && (
-                                <div className="p-2.5 bg-amber-50/60 dark:bg-[#14161F] rounded-md border border-black/10 dark:border-white/10 text-[11px]">
-                                  <span className="text-[10px] font-mono font-bold text-slate-500 uppercase block mb-1">
-                                    Syarat Peserta ({evt.requirements.length} butir mengurut):
+                                <div className="p-3 bg-amber-50/50 dark:bg-[#14161F] rounded-xl border border-black/10 dark:border-white/10 text-[11px]">
+                                  <span className="text-[10px] font-mono font-bold text-slate-500 uppercase block mb-1.5">
+                                    Syarat Peserta ({evt.requirements.length} butir):
                                   </span>
                                   <div className="flex flex-col gap-1 text-slate-800 dark:text-slate-200">
                                     {evt.requirements.slice(0, 3).map((r, i) => (
                                       <div key={i} className="flex items-start gap-1.5">
-                                        <span className="w-4 h-4 rounded bg-[#DC2626] text-[#FACC15] font-mono font-bold flex items-center justify-center shrink-0 text-[9px] border border-red-500/80">
+                                        <span className="w-4 h-4 rounded-md bg-[#DC2626] text-[#FACC15] font-mono font-bold flex items-center justify-center shrink-0 text-[9px]">
                                           {i + 1}
                                         </span>
                                         <span className="truncate">{r}</span>
@@ -8628,31 +8794,31 @@ export default function AdminModal({
                               )}
 
                               {/* Stats Bar */}
-                              <div className="p-2.5 bg-slate-50 dark:bg-[#14161F] rounded border border-black/10 dark:border-white/10 grid grid-cols-3 gap-2 text-center text-xs font-mono">
+                              <div className="p-2.5 bg-slate-50 dark:bg-[#14161F] rounded-xl border border-black/10 dark:border-white/10 grid grid-cols-3 gap-2 text-center text-xs font-mono">
                                 <div>
-                                  <span className="text-[10px] text-slate-400 font-sans block">PENDAFTAR</span>
+                                  <span className="text-[10px] text-slate-500 font-sans block font-bold">PENDAFTAR</span>
                                   <strong className="text-sm font-black text-slate-900 dark:text-slate-100">{regCount}</strong>
                                 </div>
                                 <div>
-                                  <span className="text-[10px] text-slate-400 font-sans block">CHECK-IN</span>
+                                  <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-sans block font-bold">CHECK-IN</span>
                                   <strong className="text-sm font-black text-emerald-600">{checkinCount}</strong>
                                 </div>
                                 <div>
-                                  <span className="text-[10px] text-slate-400 font-sans block">BAYAR FEE</span>
+                                  <span className="text-[10px] text-amber-700 dark:text-amber-400 font-sans block font-bold">BAYAR FEE</span>
                                   <strong className="text-sm font-black text-amber-600">{paidCount}</strong>
                                 </div>
                               </div>
 
                               {/* Card Action Buttons */}
-                              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-black/10 dark:border-white/10">
+                              <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-black/10 dark:border-white/10">
                                 {/* Quick Toggle Status */}
                                 <button
                                   type="button"
                                   onClick={() => handleToggleEventStatus(evt)}
-                                  className={`btn text-xs py-2 px-2 font-heading font-black border border-black rounded flex items-center justify-center gap-1 active:translate-x-0.5 active:translate-y-0.5 cursor-pointer transition-all ${
+                                  className={`text-xs py-2 px-2.5 font-heading font-black border rounded-xl flex items-center justify-center gap-1 active:translate-y-0.5 cursor-pointer transition-all ${
                                     isOpen
-                                      ? "bg-red-100 hover:bg-red-200 text-red-700 dark:bg-red-950/60 dark:text-red-300 shadow-sm"
-                                      : "bg-emerald-100 hover:bg-emerald-200 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 shadow-sm"
+                                      ? "bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-300 border-rose-300/70 dark:border-rose-700/60"
+                                      : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 dark:text-emerald-300 border-emerald-300/70 dark:border-emerald-700/60"
                                   }`}
                                   title="Klik untuk membuka atau menutup pendaftaran event ini"
                                 >
@@ -8663,7 +8829,7 @@ export default function AdminModal({
                                 <button
                                   type="button"
                                   onClick={() => handleOpenEditEvent(evt)}
-                                  className="btn text-xs py-2 px-2 bg-white dark:bg-[#20232E] hover:bg-slate-100 text-slate-900 dark:text-slate-100 font-heading font-black border border-black rounded flex items-center justify-center gap-1 active:translate-x-0.5 active:translate-y-0.5 cursor-pointer shadow-sm"
+                                  className="text-xs py-2 px-2.5 bg-slate-50 dark:bg-[#14161F] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-900 dark:text-slate-100 font-heading font-black border border-black/15 dark:border-white/10 rounded-xl flex items-center justify-center gap-1.5 active:translate-y-0.5 cursor-pointer transition-all"
                                   title="Edit detail event, biaya, dan aturan validasi"
                                 >
                                   <Edit2 size={13} />
@@ -8677,9 +8843,9 @@ export default function AdminModal({
                                     setSelectedEventFilter(evt.id);
                                     setEventSubTab("registrations");
                                   }}
-                                  className="btn text-xs py-1.5 px-2 bg-[#FACC15] hover:bg-yellow-400 text-slate-950 font-heading font-black border border-black rounded flex items-center justify-center gap-1 active:translate-x-0.5 active:translate-y-0.5 cursor-pointer shadow-sm col-span-2 sm:col-span-1"
+                                  className="text-xs py-2 px-2.5 bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 font-heading font-black border border-amber-500/70 rounded-xl flex items-center justify-center gap-1.5 active:translate-y-0.5 cursor-pointer transition-all col-span-2 sm:col-span-1"
                                 >
-                                  <Eye size={13} />
+                                  <Eye size={13} className="text-[#DC2626]" />
                                   <span>Pendaftar ({regCount})</span>
                                 </button>
 
@@ -8687,7 +8853,7 @@ export default function AdminModal({
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteEvent(evt)}
-                                  className="btn text-xs py-1.5 px-2 bg-red-600 hover:bg-red-700 text-white font-heading font-black border border-black rounded flex items-center justify-center gap-1 active:translate-x-0.5 active:translate-y-0.5 cursor-pointer shadow-sm col-span-2 sm:col-span-1"
+                                  className="text-xs py-2 px-2.5 bg-rose-600 hover:bg-rose-500 text-white font-heading font-black border border-rose-500/70 rounded-xl flex items-center justify-center gap-1.5 active:translate-y-0.5 cursor-pointer transition-all col-span-2 sm:col-span-1"
                                   title="Hapus event dari database"
                                 >
                                   <Trash2 size={13} />
@@ -8706,9 +8872,9 @@ export default function AdminModal({
                   {eventSubTab === "registrations" && (
                     <div className="flex flex-col gap-4">
                       {/* Top Header Card */}
-                      <div className="card-brutal p-4 sm:p-5 bg-[var(--card-bg)] border border-black/15 dark:border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded bg-[#DC2626] border border-black/20 dark:border-white/15 flex items-center justify-center text-white shadow-xs shrink-0">
+                          <div className="w-10 h-10 rounded-xl bg-[#DC2626] border border-red-500/70 flex items-center justify-center text-white shadow-xs shrink-0">
                             <Ticket size={20} className="text-[#FACC15]" />
                           </div>
                           <div>
@@ -8716,39 +8882,49 @@ export default function AdminModal({
                               <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
                                 Data Pendaftar Event ({filteredEvents.length})
                               </h4>
-                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#FACC15] text-slate-950 border border-black">
+                              <span className="px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold bg-[#FACC15] text-slate-950 border border-amber-500/70">
                                 {filteredEvents.filter((r) => r.checkedIn).length} CHECK-IN
                               </span>
-                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-600 text-white border border-black">
+                              <span className="px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold bg-emerald-600 text-white border border-emerald-500/70">
                                 {filteredEvents.filter((r) => r.feePaid).length} BAYAR FEE
                               </span>
                             </div>
-                            <p className="text-xs text-slate-600 dark:text-slate-400">
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                               Data registrasi online warga dan peserta kegiatan akbar LSM Paguyuban Pizza Sandy Shores
                             </p>
                           </div>
                         </div>
 
-                        {/* Event Selector & Export Action */}
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {/* Filter Dropdown Event */}
-                          <select
+                        {/* Event Selector - Custom BrutalistSelect */}
+                        <div className="w-full md:w-64 shrink-0">
+                          <BrutalistSelect
+                            compact
+                            ariaLabel="Filter Event Pendaftar"
                             value={selectedEventFilter}
-                            onChange={(e) => setSelectedEventFilter(e.target.value)}
-                            className="text-xs font-heading font-black py-2 px-3 rounded border border-black/20 dark:border-white/15 bg-white dark:bg-[#1A1D26] text-slate-900 dark:text-slate-100 shadow-xs cursor-pointer"
-                          >
-                            <option value="all">Semua Event ({eventRegistrations.length})</option>
-                            {eventsList.map((e) => (
-                              <option key={e.id} value={e.id}>
-                                {e.title}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(val) => setSelectedEventFilter(val)}
+                            options={[
+                              {
+                                value: "all",
+                                label: `Semua Event (${eventRegistrations.length})`,
+                                subtext: "Seluruh pendaftar tercatat",
+                              },
+                              ...eventsList.map((e) => {
+                                const cnt = eventRegistrations.filter(
+                                  (r) => r.eventId === e.id || (!r.eventId && e.id === "evt-pizzarena-civilian")
+                                ).length;
+                                return {
+                                  value: e.id,
+                                  label: `${e.title} (${cnt})`,
+                                  subtext: e.status === "OPEN" ? "Pendaftaran Dibuka" : "Ditutup / Arsip",
+                                };
+                              }),
+                            ]}
+                          />
                         </div>
                       </div>
 
                       {/* Search Bar */}
-                      <div className="card-brutal p-3 bg-[var(--card-bg)] border border-black/15 dark:border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3">
+                      <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
                         <div className="relative w-full sm:max-w-md">
                           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                           <input
@@ -8756,13 +8932,13 @@ export default function AdminModal({
                             placeholder="Cari kode tiket, nama IC, no telp, atau kategori..."
                             value={eventSearchQuery}
                             onChange={(e) => setEventSearchQuery(e.target.value)}
-                            className="input-field w-full pl-9 pr-8 text-xs bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10"
+                            className="w-full pl-9 pr-8 py-2 rounded-xl text-xs font-bold bg-slate-50 dark:bg-[#141724] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/15 focus:outline-none focus:ring-2 focus:ring-[#FACC15]"
                           />
                           {eventSearchQuery && (
                             <button
                               type="button"
                               onClick={() => setEventSearchQuery("")}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                             >
                               <X size={14} />
                             </button>
@@ -8776,8 +8952,8 @@ export default function AdminModal({
 
                       {/* Event Registrants Cards */}
                       {filteredEvents.length === 0 ? (
-                        <div className="card-brutal p-12 bg-white dark:bg-[#1A1D26] border border-black/15 dark:border-white/10 text-center flex flex-col items-center justify-center gap-2">
-                          <Ticket size={36} className="text-slate-300 dark:text-slate-600" />
+                        <div className="p-10 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 text-center flex flex-col items-center justify-center gap-2">
+                          <Ticket size={34} className="text-slate-300 dark:text-slate-600" />
                           <p className="font-heading font-black text-sm text-slate-700 dark:text-slate-300">
                             {eventSearchQuery ? "Tidak ditemukan pendaftar event yang sesuai" : "Belum ada pendaftar pada event ini"}
                           </p>
@@ -8790,27 +8966,27 @@ export default function AdminModal({
                           {filteredEvents.map((reg) => (
                             <div
                               key={reg.id}
-                              className="card-brutal p-4 bg-white dark:bg-[#1A1D26] border border-black/15 dark:border-white/10 shadow-sm flex flex-col justify-between gap-3 hover:-translate-y-0.5 transition-transform"
+                              className="p-4 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col justify-between gap-3 hover:-translate-y-0.5 transition-transform"
                             >
                               {/* Ticket Header */}
                               <div className="flex items-center justify-between gap-2 pb-2 border-b border-black/10 dark:border-white/10">
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-mono font-black text-xs text-[#DC2626] dark:text-[#FACC15] bg-red-50 dark:bg-red-950/60 px-2 py-0.5 rounded border border-red-300 dark:border-red-900">
+                                  <span className="font-mono font-black text-xs text-[#DC2626] dark:text-[#FACC15] bg-rose-50 dark:bg-rose-950/60 px-2 py-0.5 rounded-lg border border-rose-300/70 dark:border-rose-800">
                                     {reg.ticketCode}
                                   </span>
-                                  <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                                  <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md border ${
                                     reg.feePaid
-                                      ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border-emerald-400"
-                                      : "bg-[#FACC15]/20 dark:bg-[#FACC15]/10 text-amber-900 dark:text-amber-200 border-amber-400"
+                                      ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-400/60"
+                                      : "bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-amber-400/60"
                                   }`}>
-                                    {reg.feePaid ? `FEE: LUNAS` : `FEE: BELUM`}
+                                    {reg.feePaid ? "FEE: LUNAS" : "FEE: BELUM"}
                                   </span>
-                                  <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                                  <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md border ${
                                     reg.checkedIn
-                                      ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border-emerald-400"
-                                      : "bg-[#FACC15]/20 dark:bg-[#FACC15]/10 text-amber-900 dark:text-amber-200 border-amber-400"
+                                      ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-400/60"
+                                      : "bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-amber-400/60"
                                   }`}>
-                                    {reg.checkedIn ? `CHECK-IN: HADIR` : `CHECK-IN: BELUM`}
+                                    {reg.checkedIn ? "CHECK-IN: HADIR" : "CHECK-IN: BELUM"}
                                   </span>
                                 </div>
                                 <span className="text-[10px] font-mono text-slate-500">
@@ -8836,18 +9012,18 @@ export default function AdminModal({
                                 </div>
 
                                 {/* Civilian & Gang Verified Badges */}
-                                <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                                  <span className="text-[10px] font-mono font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/60 px-1.5 py-0.2 rounded border border-emerald-400">
+                                <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                                  <span className="text-[10px] font-mono font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-400/50">
                                     ✓ {reg.jobStatus || "Civilian"}
                                   </span>
-                                  <span className="text-[10px] font-mono font-bold text-blue-800 dark:text-blue-300 bg-blue-100 dark:bg-blue-950/60 px-1.5 py-0.2 rounded border border-blue-400">
+                                  <span className="text-[10px] font-mono font-bold text-sky-800 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 px-2 py-0.5 rounded-md border border-sky-400/50">
                                     ✓ {reg.gangStatus || "No Gang"}
                                   </span>
                                 </div>
                               </div>
 
                               {/* Contact Details */}
-                              <div className="grid grid-cols-2 gap-2 text-xs p-2.5 rounded bg-slate-50 dark:bg-[#14161F] border border-black/10 dark:border-white/10 font-mono">
+                              <div className="grid grid-cols-2 gap-2 text-xs p-2.5 rounded-xl bg-slate-50 dark:bg-[#14161F] border border-black/10 dark:border-white/10 font-mono">
                                 <div>
                                   <span className="text-[9px] text-slate-400 font-sans font-bold block">NO HP IC:</span>
                                   <strong className="text-slate-900 dark:text-slate-100 truncate block text-[11px]" title={reg.phone}>
@@ -8873,26 +9049,26 @@ export default function AdminModal({
                                       citizenId: reg.citizenId || "",
                                     })
                                   }
-                                  className="btn text-[11px] py-1 px-2.5 bg-[#FACC15] hover:bg-yellow-400 text-slate-900 font-black border border-black shadow-xs flex items-center justify-center gap-1.5 active:translate-x-0.5 active:translate-y-0.5 cursor-pointer"
+                                  className="text-[11px] py-1.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-950 dark:text-amber-200 font-black border border-amber-400/60 flex items-center justify-center gap-1.5 active:translate-y-0.5 transition-all cursor-pointer"
                                   title="Lihat screenshot KTP IC dan HUD"
                                 >
-                                  <FileText size={12} className="text-[#DC2626]" />
-                                  <span>Lihat Bukti Screenshot KTP & HUD</span>
+                                  <FileText size={12} className="text-[#DC2626] dark:text-[#FACC15]" />
+                                  <span>Lihat Bukti Screenshot KTP &amp; HUD</span>
                                 </button>
                               )}
 
                               {/* Bottom Actions: Toggle Fee, Checkin & Delete */}
-                              <div className="flex flex-col gap-2 pt-2 border-t border-black/10 dark:border-white/10">
+                              <div className="flex flex-col gap-2 pt-2.5 border-t border-black/10 dark:border-white/10">
                                 <div className="grid grid-cols-2 gap-2">
                                   {/* Toggle Fee Button */}
                                   <button
                                     type="button"
                                     onClick={() => handleToggleFeePaid(reg)}
-                                    style={{
-                                      backgroundColor: reg.feePaid ? "#059669" : "#FACC15",
-                                      color: reg.feePaid ? "#FFFFFF" : "#020617",
-                                    }}
-                                    className="w-full text-xs py-2 px-2.5 rounded font-mono font-black border border-black/20 dark:border-white/15 flex items-center justify-center gap-1.5 cursor-pointer active:translate-x-0.5 active:translate-y-0.5 transition-all shadow-xs"
+                                    className={`w-full text-xs py-2 px-2.5 rounded-xl font-mono font-black border flex items-center justify-center gap-1.5 cursor-pointer active:translate-y-0.5 transition-all shadow-xs ${
+                                      reg.feePaid
+                                        ? "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500/70"
+                                        : "bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 border-amber-500/70"
+                                    }`}
                                     title="Klik untuk mengubah status pembayaran fee"
                                   >
                                     {reg.feePaid ? (
@@ -8907,11 +9083,11 @@ export default function AdminModal({
                                   <button
                                     type="button"
                                     onClick={() => handleToggleEventCheckin(reg)}
-                                    style={{
-                                      backgroundColor: reg.checkedIn ? "#059669" : "#FACC15",
-                                      color: reg.checkedIn ? "#FFFFFF" : "#020617",
-                                    }}
-                                    className="w-full text-xs py-2 px-2.5 rounded font-mono font-black border border-black/20 dark:border-white/15 flex items-center justify-center gap-1.5 cursor-pointer active:translate-x-0.5 active:translate-y-0.5 transition-all shadow-xs"
+                                    className={`w-full text-xs py-2 px-2.5 rounded-xl font-mono font-black border flex items-center justify-center gap-1.5 cursor-pointer active:translate-y-0.5 transition-all shadow-xs ${
+                                      reg.checkedIn
+                                        ? "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500/70"
+                                        : "bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 border-amber-500/70"
+                                    }`}
                                     title="Klik untuk mengubah status kehadiran di arena"
                                   >
                                     {reg.checkedIn ? (
@@ -8926,7 +9102,7 @@ export default function AdminModal({
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteEventReg(reg)}
-                                  className="text-[11px] text-red-600 dark:text-red-400 hover:underline flex items-center justify-center gap-1 py-0.5 cursor-pointer"
+                                  className="text-[11px] text-rose-600 dark:text-rose-400 hover:underline flex items-center justify-center gap-1 py-0.5 cursor-pointer"
                                 >
                                   <Trash2 size={12} />
                                   <span>Hapus Pendaftar</span>
@@ -8942,33 +9118,50 @@ export default function AdminModal({
               )}
 
               {/* Tab: Penyaluran Bansos Warga LSM Sandy Shores */}
-              {activeTab === "bansos_db" && (
+              {activeTab === "bansos_db" && (() => {
+                const activeBansosProgram = bansosPrograms.find((p) => p.status === "ACTIVE") || null;
+                const effectiveBansosProgramId =
+                  selectedBansosProgramFilter === "ALL"
+                    ? "ALL"
+                    : selectedBansosProgramFilter !== "AUTO"
+                    ? selectedBansosProgramFilter
+                    : activeBansosProgram?.id || "ALL";
+                const effectiveBansosProgram =
+                  bansosPrograms.find((p) => p.id === effectiveBansosProgramId) || null;
+                const scopedBansosClaims =
+                  effectiveBansosProgramId === "ALL"
+                    ? bansosClaims
+                    : bansosClaims.filter((c) => c.programId === effectiveBansosProgramId);
+
+                return (
                 <div className="flex flex-col gap-4">
                   {/* Sub-Nav Pills: 1. Kelola Program Bansos & 2. Data Klaim Warga */}
-                  <div className="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-black/10 dark:border-white/10">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-black/10 dark:border-white/10">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={() => setBansosSubTab("programs_manage")}
-                        className={`btn py-1.5 px-3.5 text-xs font-heading font-black border border-black/20 dark:border-white/15 transition-all cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl text-xs font-heading font-black border transition-all cursor-pointer ${
                           bansosSubTab === "programs_manage"
-                            ? "bg-[#FACC15] text-slate-950 shadow-xs"
-                            : "bg-white dark:bg-[#1A1D26] text-slate-700 dark:text-slate-300 hover:bg-slate-100"
+                            ? "bg-[#FACC15] text-slate-950 border-amber-500/80 shadow-xs"
+                            : "bg-white dark:bg-[#1A1D26] text-slate-700 dark:text-slate-300 border-black/15 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5"
                         }`}
                       >
-                        <span>🎁 Kelola Program Bansos ({bansosPrograms.length})</span>
+                        <Gift size={14} className={bansosSubTab === "programs_manage" ? "text-[#DC2626]" : "text-emerald-600"} />
+                        <span>Kelola Program Bansos ({bansosPrograms.length})</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => setBansosSubTab("claims_data")}
-                        className={`btn py-1.5 px-3.5 text-xs font-heading font-black border border-black/20 dark:border-white/15 transition-all cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl text-xs font-heading font-black border transition-all cursor-pointer ${
                           bansosSubTab === "claims_data"
-                            ? "bg-[#FACC15] text-slate-950 shadow-xs"
-                            : "bg-white dark:bg-[#1A1D26] text-slate-700 dark:text-slate-300 hover:bg-slate-100"
+                            ? "bg-[#FACC15] text-slate-950 border-amber-500/80 shadow-xs"
+                            : "bg-white dark:bg-[#1A1D26] text-slate-700 dark:text-slate-300 border-black/15 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5"
                         }`}
                       >
-                        <span>📋 Data Klaim Warga ({bansosClaims.length})</span>
+                        <ClipboardCheck size={14} className={bansosSubTab === "claims_data" ? "text-[#DC2626]" : "text-amber-600"} />
+                        <span>Data Klaim Warga ({scopedBansosClaims.length})</span>
                       </button>
                     </div>
 
@@ -8976,10 +9169,10 @@ export default function AdminModal({
                       <button
                         type="button"
                         onClick={handleOpenAddBansosProgram}
-                        className="btn py-2 px-3.5 bg-[#059669] hover:bg-[#047857] text-white font-heading font-black text-xs uppercase border border-black/20 dark:border-white/15 shadow-xs flex items-center gap-1.5 active:translate-x-0.5 active:translate-y-0.5 cursor-pointer"
+                        className="py-2 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-heading font-black text-xs uppercase border border-emerald-500/60 shadow-xs flex items-center gap-1.5 active:translate-y-0.5 transition-all cursor-pointer"
                       >
-                        <Plus size={16} className="text-[#FACC15]" />
-                        <span>+ Buat Program Bansos Baru</span>
+                        <Plus size={15} className="text-[#FACC15]" />
+                        <span>Buat Program Baru</span>
                       </button>
                     )}
                   </div>
@@ -8988,34 +9181,34 @@ export default function AdminModal({
                   {bansosSubTab === "programs_manage" && (
                     <div className="flex flex-col gap-4">
                       {/* Banner Info */}
-                      <div className="card-brutal p-4 bg-[var(--card-bg)] border border-black/15 dark:border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="p-4 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded bg-[#FACC15] border border-black/20 dark:border-white/15 flex items-center justify-center text-slate-950 shadow-xs shrink-0">
-                            <Gift size={20} />
+                          <div className="w-10 h-10 rounded-xl bg-[#FACC15] border border-amber-500/70 flex items-center justify-center text-slate-950 shadow-xs shrink-0">
+                            <Gift size={20} className="text-[#DC2626]" />
                           </div>
                           <div>
                             <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
                               Daftar Program Bantuan Sosial ({bansosPrograms.length})
                             </h4>
                             <p className="text-xs text-slate-600 dark:text-slate-400">
-                              Buat program bansos baru, atur paket barang/sembako, dan aktifkan/nonaktifkan program kapan saja tanpa ubah kode.
+                              Buat program bansos baru, atur paket bantuan, dan kelola status aktif, nonaktif, atau selesai permanen.
                             </p>
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={handleOpenAddBansosProgram}
-                          className="btn py-2 px-4 bg-[#FACC15] hover:bg-yellow-400 text-slate-950 font-heading font-black text-xs uppercase border border-black/20 dark:border-white/15 shadow-xs flex items-center gap-1.5 self-start md:self-auto cursor-pointer"
+                          className="py-2 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 font-heading font-black text-xs uppercase border border-amber-500/70 shadow-xs flex items-center gap-1.5 self-start md:self-auto active:translate-y-0.5 transition-all cursor-pointer shrink-0"
                         >
-                          <Plus size={15} />
-                          <span>+ Buat Program Bansos</span>
+                          <Plus size={15} className="text-[#DC2626]" />
+                          <span>Buat Program Bansos</span>
                         </button>
                       </div>
 
                       {/* Grid Program Cards */}
                       {bansosPrograms.length === 0 ? (
-                        <div className="card-brutal p-8 sm:p-10 bg-white dark:bg-[#1A1D26] border border-black/15 dark:border-white/10 text-center flex flex-col items-center justify-center gap-3">
-                          <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-black/20 dark:border-white/15 flex items-center justify-center text-emerald-600 shadow-xs">
+                        <div className="p-8 sm:p-10 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 text-center flex flex-col items-center justify-center gap-3">
+                          <div className="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-400/50 flex items-center justify-center text-emerald-600 shadow-xs">
                             <Gift size={28} />
                           </div>
                           <div>
@@ -9029,24 +9222,41 @@ export default function AdminModal({
                           <button
                             type="button"
                             onClick={handleOpenAddBansosProgram}
-                            className="btn py-2.5 px-4 bg-[#FACC15] hover:bg-yellow-400 text-slate-950 font-heading font-black text-xs uppercase border border-black/20 dark:border-white/15 shadow-xs flex items-center gap-1.5 cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
+                            className="py-2.5 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 font-heading font-black text-xs uppercase border border-amber-500/70 shadow-xs flex items-center gap-1.5 cursor-pointer active:translate-y-0.5 transition-all"
                           >
-                            <Plus size={16} className="text-emerald-700" />
-                            <span>+ Buat Program Bansos Sekarang</span>
+                            <Plus size={16} className="text-[#DC2626]" />
+                            <span>Buat Program Bansos Sekarang</span>
                           </button>
                         </div>
                       ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          {bansosPrograms.map((prog) => {
+                          {[...bansosPrograms]
+                            .sort((a, b) => {
+                              const rank = (s) => (s === "ACTIVE" ? 0 : s === "INACTIVE" ? 1 : 2);
+                              return rank(a.status) - rank(b.status);
+                            })
+                            .map((prog) => {
                             const progClaims = bansosClaims.filter((c) => c.programId === prog.id);
                             const claimedCount = progClaims.filter((c) => c.claimed).length;
                             const unclaimedCount = progClaims.filter((c) => !c.claimed).length;
+                            const ktpClaims = progClaims.filter(
+                              (c) => typeof c.screenshotUrl === "string" && c.screenshotUrl.trim().length > 0
+                            );
+                            const ktpTotalKB = Math.round(
+                              ktpClaims.reduce((sum, c) => sum + String(c.screenshotUrl || "").length, 0) / 1024
+                            );
+                            const ktpSizeBadge =
+                              ktpTotalKB >= 1024 ? `${(ktpTotalKB / 1024).toFixed(1)} MB` : `${ktpTotalKB} KB`;
+                            const isPurgingKtp = purgingBansosKtpProgramId === prog.id;
                             const isActive = prog.status === "ACTIVE";
+                            const isCompleted = prog.status === "COMPLETED";
 
                             return (
                               <div
                                 key={prog.id}
-                                className="card-brutal p-4 bg-white dark:bg-[#1A1D26] border border-black/15 dark:border-white/10 shadow-sm flex flex-col justify-between gap-3"
+                                className={`p-4 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col justify-between gap-3.5 transition-all ${
+                                  isCompleted ? "opacity-90" : ""
+                                }`}
                               >
                                 <div>
                                   {/* Header with Title and Badges */}
@@ -9055,58 +9265,61 @@ export default function AdminModal({
                                       <h5 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100 truncate">
                                         {prog.title}
                                       </h5>
-                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium line-clamp-1">
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium line-clamp-1 mt-0.5">
                                         {prog.tagline || "Program Kepedulian LSM Paguyuban Pizza"}
                                       </p>
                                     </div>
 
                                     <div className="flex items-center gap-1.5 shrink-0">
                                       <span
-                                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-black border border-black shadow-xs ${
+                                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-mono font-black border ${
                                           isActive
-                                            ? "bg-emerald-600 text-white"
-                                            : "bg-slate-400 text-slate-950"
+                                            ? "bg-emerald-600 text-white border-emerald-500/70"
+                                            : isCompleted
+                                            ? "bg-slate-800 text-emerald-300 border-slate-700"
+                                            : "bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 border-black/10 dark:border-white/10"
                                         }`}
                                       >
-                                        {isActive ? "AKTIF" : "NONAKTIF"}
+                                        {isCompleted && <Lock size={10} />}
+                                        <span>{isActive ? "AKTIF" : isCompleted ? "SELESAI" : "NONAKTIF"}</span>
                                       </span>
                                     </div>
                                   </div>
 
                                   {/* Items Breakdown Badges */}
-                                  <div className="flex flex-wrap gap-1.5 mt-2.5">
+                                  <div className="flex flex-wrap gap-1.5 mt-3">
                                     {(prog.items || []).map((it, idx) => (
                                       <span
                                         key={idx}
-                                        className="inline-flex items-center gap-1 px-2 py-1 bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700/40 text-amber-950 dark:text-amber-200 text-[10.5px] font-bold rounded"
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 dark:bg-amber-950/30 border border-amber-300/70 dark:border-amber-700/40 text-amber-950 dark:text-amber-200 text-[10.5px] font-bold rounded-lg"
                                       >
                                         {it.icon === "DollarSign" ? (
-                                          <DollarSign size={11} className="text-green-600 shrink-0" />
+                                          <DollarSign size={11} className="text-emerald-600 shrink-0" />
                                         ) : (
-                                          <Gift size={11} className="text-emerald-600 shrink-0" />
+                                          <Gift size={11} className="text-amber-600 shrink-0" />
                                         )}
                                         <span>{it.name}</span>
                                       </span>
                                     ))}
                                     {Number(prog.totalCash) > 0 && !(prog.items || []).some((i) => i.icon === "DollarSign" || /uang|tunai|cash|\$/i.test(i.name)) && (
-                                      <span className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-700/40 text-emerald-950 dark:text-emerald-200 text-[10.5px] font-bold rounded">
-                                        <DollarSign size={11} className="text-green-600 shrink-0" />
+                                      <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300/70 dark:border-emerald-700/40 text-emerald-950 dark:text-emerald-200 text-[10.5px] font-bold rounded-lg">
+                                        <DollarSign size={11} className="text-emerald-600 shrink-0" />
                                         <span>${Number(prog.totalCash).toLocaleString("id-ID")} USD</span>
                                       </span>
                                     )}
                                   </div>
 
                                   {/* Stats row */}
-                                  <div className="grid grid-cols-3 gap-2 mt-3 pt-2.5 border-t border-black/10 dark:border-white/10 text-center text-xs">
-                                    <div className="p-1.5 bg-slate-50 dark:bg-slate-800/50 rounded border border-black/10 dark:border-white/10">
+                                  <div className="grid grid-cols-3 gap-2 mt-3.5 pt-3 border-t border-black/10 dark:border-white/10 text-center text-xs">
+                                    <div className="p-2 bg-slate-50 dark:bg-[#14161F] rounded-xl border border-black/10 dark:border-white/10">
                                       <span className="text-[10px] text-slate-500 block uppercase font-bold">Total Klaim</span>
                                       <span className="font-heading font-black text-sm">{progClaims.length}</span>
                                     </div>
-                                    <div className="p-1.5 bg-amber-50 dark:bg-amber-950/30 rounded border border-amber-300/60 dark:border-amber-700/40">
+                                    <div className="p-2 bg-amber-50/80 dark:bg-amber-950/25 rounded-xl border border-amber-300/50 dark:border-amber-700/40">
                                       <span className="text-[10px] text-amber-700 dark:text-amber-400 block uppercase font-bold">Belum Diambil</span>
                                       <span className="font-heading font-black text-sm text-amber-600">{unclaimedCount}</span>
                                     </div>
-                                    <div className="p-1.5 bg-emerald-50 dark:bg-emerald-950/30 rounded border border-emerald-300/60 dark:border-emerald-700/40">
+                                    <div className="p-2 bg-emerald-50/80 dark:bg-emerald-950/25 rounded-xl border border-emerald-300/50 dark:border-emerald-700/40">
                                       <span className="text-[10px] text-emerald-700 dark:text-emerald-400 block uppercase font-bold">Sudah Diambil</span>
                                       <span className="font-heading font-black text-sm text-emerald-600">{claimedCount}</span>
                                     </div>
@@ -9114,42 +9327,111 @@ export default function AdminModal({
                                 </div>
 
                                 {/* Bottom Action Buttons */}
-                                <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/10 dark:border-white/10">
+                                <div className="flex items-center justify-between gap-2 pt-3 border-t border-black/10 dark:border-white/10">
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    {/* 1-Click Status Toggle */}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleToggleBansosProgramStatus(prog.id, prog.status)}
-                                      className={`btn py-1 px-2.5 text-[11px] font-heading font-black border border-black transition-all cursor-pointer ${
-                                        isActive
-                                          ? "bg-amber-100 hover:bg-amber-200 text-amber-950"
-                                          : "bg-emerald-600 hover:bg-emerald-500 text-white"
-                                      }`}
-                                    >
-                                      {isActive ? "Nonaktifkan" : "Jadikan Aktif"}
-                                    </button>
+                                    {isCompleted ? (
+                                      <>
+                                        <span className="inline-flex items-center gap-1.5 py-1.5 px-2.5 text-[11px] font-mono font-bold bg-slate-100 dark:bg-[#14161F] text-slate-600 dark:text-slate-300 border border-black/10 dark:border-white/10 rounded-lg">
+                                          <Lock size={11} className="text-emerald-600 dark:text-emerald-400" />
+                                          <span>Selesai &amp; Terkunci</span>
+                                        </span>
+                                        {ktpClaims.length > 0 ? (
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(purgingBansosKtpProgramId)}
+                                            onClick={() => handlePurgeBansosKtpPhotos(prog, ktpClaims)}
+                                            className="py-1.5 px-2.5 rounded-lg text-[11px] font-heading font-black border border-rose-400/60 bg-rose-50 hover:bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-200 inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                            title="Hapus foto KTP untuk hemat ruang database tanpa menghapus daftar penerima"
+                                          >
+                                            {isPurgingKtp ? (
+                                              <Loader2 size={12} className="animate-spin" />
+                                            ) : (
+                                              <Trash2 size={11} />
+                                            )}
+                                            <span>
+                                              {isPurgingKtp
+                                                ? "Menghapus KTP..."
+                                                : `Hapus KTP (${ktpClaims.length} • ${ktpSizeBadge})`}
+                                            </span>
+                                          </button>
+                                        ) : progClaims.length > 0 ? (
+                                          <span className="inline-flex items-center gap-1 py-1.5 px-2.5 text-[10.5px] font-mono font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-400/50 rounded-lg">
+                                            <CheckCircle2 size={11} />
+                                            <span>Foto KTP Bersih</span>
+                                          </span>
+                                        ) : null}
+                                      </>
+                                    ) : (
+                                      <>
+                                        {/* 1-Click Status Toggle */}
+                                        <button
+                                          type="button"
+                                          onClick={() => handleToggleBansosProgramStatus(prog.id, prog.status)}
+                                          className={`py-1.5 px-3 rounded-lg text-[11px] font-heading font-black border transition-all cursor-pointer ${
+                                            isActive
+                                              ? "bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-400/70"
+                                              : "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500/70"
+                                          }`}
+                                        >
+                                          {isActive ? "Nonaktifkan" : "Jadikan Aktif"}
+                                        </button>
 
-                                    {/* 1-Click Messenger Pop-up Toggle */}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleToggleBansosProgramMessenger(prog)}
-                                      className={`btn py-1 px-2 text-[10.5px] font-mono font-bold border border-black transition-all cursor-pointer ${
-                                        prog.showMessengerNotification !== false
-                                          ? "bg-yellow-300 text-slate-950"
-                                          : "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300"
-                                      }`}
-                                      title="Aktifkan atau matikan pop-up mengambang di web"
-                                    >
-                                      {prog.showMessengerNotification !== false ? "🔔 Pop-up On" : "Pop-up Off"}
-                                    </button>
+                                        {/* Permanent Complete / Archive Button */}
+                                        <button
+                                          type="button"
+                                          onClick={() => handleCompleteBansosProgram(prog)}
+                                          className="py-1.5 px-2.5 rounded-lg text-[11px] font-heading font-black border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[#FACC15] inline-flex items-center gap-1 transition-all cursor-pointer"
+                                          title="Tandai program selesai dan kunci permanen (tidak bisa diaktifkan lagi)"
+                                        >
+                                          <CheckCircle2 size={12} />
+                                          <span>Selesai</span>
+                                        </button>
+
+                                        {/* 1-Click Messenger Pop-up Toggle */}
+                                        <button
+                                          type="button"
+                                          onClick={() => handleToggleBansosProgramMessenger(prog)}
+                                          className={`py-1.5 px-2.5 rounded-lg text-[10.5px] font-mono font-bold border inline-flex items-center gap-1 transition-all cursor-pointer ${
+                                            prog.showMessengerNotification !== false
+                                              ? "bg-[#FACC15]/90 hover:bg-[#FACC15] text-slate-950 border-amber-500/70"
+                                              : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-black/15 dark:border-white/10"
+                                          }`}
+                                          title="Aktifkan atau matikan pop-up mengambang di web"
+                                        >
+                                          <MessageSquare size={11} />
+                                          <span>{prog.showMessengerNotification !== false ? "Pop-up On" : "Pop-up Off"}</span>
+                                        </button>
+
+                                        {!isActive && ktpClaims.length > 0 && (
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(purgingBansosKtpProgramId)}
+                                            onClick={() => handlePurgeBansosKtpPhotos(prog, ktpClaims)}
+                                            className="py-1.5 px-2.5 rounded-lg text-[11px] font-heading font-black border border-rose-400/60 bg-rose-50 hover:bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-200 inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                            title="Hapus foto KTP untuk hemat ruang database tanpa menghapus daftar penerima"
+                                          >
+                                            {isPurgingKtp ? (
+                                              <Loader2 size={12} className="animate-spin" />
+                                            ) : (
+                                              <Trash2 size={11} />
+                                            )}
+                                            <span>
+                                              {isPurgingKtp
+                                                ? "Menghapus KTP..."
+                                                : `Hapus KTP (${ktpClaims.length} • ${ktpSizeBadge})`}
+                                            </span>
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
                                   </div>
 
-                                  <div className="flex items-center gap-1">
+                                  <div className="flex items-center gap-1.5 shrink-0">
                                     {/* Edit Button */}
                                     <button
                                       type="button"
                                       onClick={() => handleOpenEditBansosProgram(prog)}
-                                      className="p-1.5 bg-white dark:bg-[#1E212B] hover:bg-slate-100 text-slate-800 dark:text-slate-200 border border-black shadow-xs cursor-pointer"
+                                      className="p-1.5 rounded-lg bg-slate-50 dark:bg-[#14161F] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 border border-black/15 dark:border-white/10 transition-colors cursor-pointer"
                                       title="Edit Program Bansos"
                                     >
                                       <Edit2 size={13} />
@@ -9159,7 +9441,7 @@ export default function AdminModal({
                                     <button
                                       type="button"
                                       onClick={() => handleDeleteBansosProgram(prog)}
-                                      className="p-1.5 bg-red-100 hover:bg-red-200 text-red-700 border border-black shadow-xs cursor-pointer"
+                                      className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 border border-rose-300/60 dark:border-rose-700/50 transition-colors cursor-pointer"
                                       title="Hapus Program Bansos"
                                     >
                                       <Trash2 size={13} />
@@ -9178,22 +9460,28 @@ export default function AdminModal({
                   {bansosSubTab === "claims_data" && (
                     <div className="flex flex-col gap-4">
                       {/* Bansos Header Info Card */}
-                      <div className="card-brutal p-5 bg-[var(--card-bg)] border border-black/15 dark:border-white/10 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div className="flex items-start sm:items-center gap-3.5">
-                          <div className="w-12 h-12 bg-[#FACC15] text-[#111827] border border-black/20 dark:border-white/15 flex items-center justify-center font-black shadow-xs shrink-0">
-                            <Gift size={26} />
+                          <div className="w-12 h-12 rounded-xl bg-[#FACC15] text-[#111827] border border-amber-500/70 flex items-center justify-center font-black shadow-xs shrink-0">
+                            <Gift size={24} className="text-[#DC2626]" />
                           </div>
                           <div>
                             <div className="flex items-center gap-2 flex-wrap">
                               <h3 className="font-heading font-black text-base uppercase text-slate-900 dark:text-slate-100">
-                                Bantuan Sosial (Bansos) Warga
+                                {effectiveBansosProgram
+                                  ? effectiveBansosProgram.title
+                                  : "Bantuan Sosial (Bansos) Warga"}
                               </h3>
-                              <span className="text-[10px] font-black uppercase px-2 py-0.5 bg-black text-[#FACC15] border border-black shadow-xs">
-                                Total {bansosClaims.length} Pengajuan
+                              <span className="text-[10px] font-mono font-black uppercase px-2.5 py-0.5 rounded-lg bg-slate-900 text-[#FACC15] border border-slate-700">
+                                Total {scopedBansosClaims.length} Pengajuan
                               </span>
                             </div>
                             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                              Kelola dan pantau pengambilan paket bantuan sosial warga sipil Sandy Shores.
+                              {effectiveBansosProgram
+                                ? effectiveBansosProgram.status === "ACTIVE"
+                                  ? "Menampilkan data klaim program bansos aktif. Arsip program lama bisa dipilih di dropdown Program."
+                                  : "Menampilkan arsip data klaim program bansos yang sudah selesai."
+                                : "Kelola dan pantau pengambilan paket bantuan sosial warga sipil Sandy Shores."}
                             </p>
                           </div>
                         </div>
@@ -9202,9 +9490,9 @@ export default function AdminModal({
                           href="/bansos"
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 font-heading font-black text-xs uppercase shadow-xs hover:bg-amber-100 dark:hover:bg-slate-700 transition-colors shrink-0"
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 font-heading font-black text-xs uppercase shadow-xs hover:bg-amber-50 dark:hover:bg-white/10 transition-colors shrink-0"
                         >
-                          <ExternalLink size={14} />
+                          <ExternalLink size={14} className="text-[#DC2626] dark:text-[#FACC15]" />
                           <span>Buka Form /bansos</span>
                         </a>
                       </div>
@@ -9212,45 +9500,45 @@ export default function AdminModal({
                       {/* Summary Metric Cards */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
                         {/* 1. Total Permohonan */}
-                        <div className="card-brutal p-3 sm:p-3.5 bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs">
+                        <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs">
                           <span className="text-[10px] sm:text-[11px] font-heading font-black uppercase text-slate-500 block truncate">
                             Total Pemohon
                           </span>
                           <span className="font-heading font-black text-xl sm:text-2xl text-slate-900 dark:text-slate-100">
-                            {bansosClaims.length}
+                            {scopedBansosClaims.length}
                           </span>
                           <span className="text-[10px] text-slate-500 block mt-0.5">Warga Terdaftar</span>
                         </div>
 
                         {/* 2. Belum Diambil */}
-                        <div className="card-brutal p-3 sm:p-3.5 bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs">
+                        <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs">
                           <span className="text-[10px] sm:text-[11px] font-heading font-black uppercase text-amber-700 dark:text-amber-400 block truncate">
                             Belum Diambil
                           </span>
                           <span className="font-heading font-black text-xl sm:text-2xl text-amber-600">
-                            {bansosClaims.filter((c) => !c.claimed).length}
+                            {scopedBansosClaims.filter((c) => !c.claimed).length}
                           </span>
                           <span className="text-[10px] text-slate-500 block mt-0.5">Menunggu Di Kantor</span>
                         </div>
 
                         {/* 3. Sudah Diambil */}
-                        <div className="card-brutal p-3 sm:p-3.5 bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs">
+                        <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs">
                           <span className="text-[10px] sm:text-[11px] font-heading font-black uppercase text-emerald-700 dark:text-emerald-400 block truncate">
                             Sudah Diambil
                           </span>
                           <span className="font-heading font-black text-xl sm:text-2xl text-emerald-600">
-                            {bansosClaims.filter((c) => c.claimed).length}
+                            {scopedBansosClaims.filter((c) => c.claimed).length}
                           </span>
                           <span className="text-[10px] text-slate-500 block mt-0.5">Telah Diserahkan</span>
                         </div>
 
                         {/* 4. Total Bantuan Tunai Tersalurkan */}
-                        <div className="card-brutal p-3 sm:p-3.5 bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs">
-                          <span className="text-[10px] sm:text-[11px] font-heading font-black uppercase text-green-700 dark:text-green-400 block truncate">
+                        <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs">
+                          <span className="text-[10px] sm:text-[11px] font-heading font-black uppercase text-emerald-700 dark:text-emerald-400 block truncate">
                             Dana Tersalurkan
                           </span>
-                          <span className="font-heading font-black text-xl sm:text-2xl text-green-600">
-                            ${bansosClaims
+                          <span className="font-heading font-black text-xl sm:text-2xl text-emerald-600">
+                            ${scopedBansosClaims
                               .filter((c) => c.claimed)
                               .reduce((acc, c) => acc + (typeof c.cashAmount === "number" ? c.cashAmount : 2500), 0)
                               .toLocaleString("en-US")}
@@ -9260,24 +9548,24 @@ export default function AdminModal({
                       </div>
 
                       {/* Filter & Search Toolbar */}
-                      <div className="card-brutal p-3 sm:p-4 bg-[var(--card-bg)] border border-black/15 dark:border-white/10 shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+                      <div className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
                         {/* Search Bar */}
-                        <div className="relative flex-1">
-                          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                            <Search size={16} />
+                        <div className="relative flex-1 min-w-[200px]">
+                          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                            <Search size={15} />
                           </div>
                           <input
                             type="text"
                             placeholder="Cari Nama IC, Citizen ID (CID), atau Kode Kupon..."
                             value={bansosSearchQuery}
                             onChange={(e) => setBansosSearchQuery(e.target.value)}
-                            className="w-full pl-9 pr-8 py-2 bg-white dark:bg-[#1E212B] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 text-xs font-bold shadow-xs focus:outline-none focus:ring-2 focus:ring-[#FACC15]"
+                            className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50 dark:bg-[#141724] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/15 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#FACC15]"
                           />
                           {bansosSearchQuery && (
                             <button
                               type="button"
                               onClick={() => setBansosSearchQuery("")}
-                              className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-black dark:hover:text-white"
+                              className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                             >
                               <X size={14} />
                             </button>
@@ -9285,45 +9573,59 @@ export default function AdminModal({
                         </div>
 
                         <div className="flex items-center gap-2 flex-wrap">
-                          {/* Program Filter - Styled Brutalist with Chevron */}
-                          {bansosPrograms.length > 1 && (
-                            <div className="relative inline-block">
-                              <select
-                                value={selectedBansosProgramFilter}
-                                onChange={(e) => setSelectedBansosProgramFilter(e.target.value)}
-                                className="appearance-none bg-white dark:bg-[#1E212B] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10 py-1.5 pl-3 pr-8 rounded-lg text-xs font-heading font-black shadow-xs focus:outline-none cursor-pointer max-w-[200px] truncate"
-                              >
-                                <option value="ALL">Semua Program ({bansosClaims.length})</option>
-                                {bansosPrograms.map((p) => {
-                                  const count = bansosClaims.filter((c) => c.programId === p.id).length;
-                                  return (
-                                    <option key={p.id} value={p.id}>
-                                      {p.title} ({count})
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-700 dark:text-slate-300">
-                                <ChevronDown size={14} />
-                              </div>
+                          {/* Program Filter - Custom BrutalistSelect */}
+                          {bansosPrograms.length > 0 && (
+                            <div className="w-full sm:w-64 shrink-0">
+                              <BrutalistSelect
+                                compact
+                                ariaLabel="Filter Program Bansos"
+                                value={effectiveBansosProgramId}
+                                onChange={(val) => setSelectedBansosProgramFilter(val)}
+                                options={[
+                                  ...[...bansosPrograms]
+                                    .sort((a, b) => {
+                                      const rank = (s) => (s === "ACTIVE" ? 0 : s === "INACTIVE" ? 1 : 2);
+                                      return rank(a.status) - rank(b.status);
+                                    })
+                                    .map((p) => {
+                                      const count = bansosClaims.filter((c) => c.programId === p.id).length;
+                                      const statusLabel =
+                                        p.status === "ACTIVE"
+                                          ? "Program Aktif"
+                                          : p.status === "COMPLETED"
+                                          ? "Selesai (Arsip)"
+                                          : "Nonaktif";
+                                      return {
+                                        value: p.id,
+                                        label: `${p.title} (${count})`,
+                                        subtext: statusLabel,
+                                      };
+                                    }),
+                                  {
+                                    value: "ALL",
+                                    label: `Semua Program / Arsip (${bansosClaims.length})`,
+                                    subtext: "Gabungan seluruh riwayat bansos",
+                                  },
+                                ]}
+                              />
                             </div>
                           )}
 
                           {/* Filter Pills Status Bansos */}
                           <div className="flex flex-wrap items-center gap-1.5">
                             {[
-                              { id: "all", label: `Semua (${bansosClaims.length})` },
-                              { id: "unclaimed", label: `Belum Diambil (${bansosClaims.filter((c) => !c.claimed).length})` },
-                              { id: "claimed", label: `Sudah Diambil (${bansosClaims.filter((c) => c.claimed).length})` },
+                              { id: "all", label: `Semua (${scopedBansosClaims.length})` },
+                              { id: "unclaimed", label: `Belum Diambil (${scopedBansosClaims.filter((c) => !c.claimed).length})` },
+                              { id: "claimed", label: `Sudah Diambil (${scopedBansosClaims.filter((c) => c.claimed).length})` },
                             ].map((f) => (
                               <button
                                 key={f.id}
                                 type="button"
                                 onClick={() => setBansosStatusFilter(f.id)}
-                                className={`px-3 py-1.5 rounded-full text-xs font-heading font-black border-2 transition-all cursor-pointer ${
+                                className={`px-3 py-1.5 rounded-xl text-xs font-heading font-black border transition-all cursor-pointer ${
                                   bansosStatusFilter === f.id
-                                    ? "bg-[#FACC15] text-[#111827] border-black shadow-xs -translate-y-0.5"
-                                    : "bg-white dark:bg-[#1E212B] text-slate-700 dark:text-slate-300 border-black/30 dark:border-slate-700 hover:border-black"
+                                    ? "bg-[#FACC15] text-[#111827] border-amber-500/80 shadow-xs"
+                                    : "bg-slate-50 dark:bg-[#141724] text-slate-700 dark:text-slate-300 border-black/15 dark:border-white/10 hover:border-[#FACC15]/70"
                                 }`}
                               >
                                 {f.label}
@@ -9339,10 +9641,10 @@ export default function AdminModal({
                               navigator.clipboard.writeText(url);
                               onShowToast?.(`Link laporan bansos berhasil disalin: ${url}`, "success");
                             }}
-                            className="py-2 px-3.5 bg-[#FACC15] hover:bg-yellow-400 text-slate-950 border border-black/20 dark:border-white/15 font-heading font-black text-xs uppercase shadow-xs active:translate-x-0.5 active:translate-y-0.5 flex items-center gap-1.5 shrink-0 cursor-pointer"
+                            className="py-1.5 px-3.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 border border-amber-500/70 font-heading font-black text-xs uppercase shadow-xs active:translate-y-0.5 flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
                             title="Salin link laporan transparansi Bansos"
                           >
-                            <Copy size={14} className="text-[#DC2626]" />
+                            <Copy size={13} className="text-[#DC2626]" />
                             <span>Salin Link</span>
                           </button>
                         </div>
@@ -9350,15 +9652,11 @@ export default function AdminModal({
 
                       {/* Bansos Claims Cards List */}
                       {(() => {
-                        let filtered = bansosClaims;
+                        let filtered = scopedBansosClaims;
                         if (bansosStatusFilter === "unclaimed") {
                           filtered = filtered.filter((c) => !c.claimed);
                         } else if (bansosStatusFilter === "claimed") {
                           filtered = filtered.filter((c) => c.claimed);
-                        }
-
-                        if (selectedBansosProgramFilter !== "ALL") {
-                          filtered = filtered.filter((c) => c.programId === selectedBansosProgramFilter);
                         }
 
                         if (bansosSearchQuery.trim()) {
@@ -9374,8 +9672,8 @@ export default function AdminModal({
 
                         if (filtered.length === 0) {
                           return (
-                            <div className="card-brutal p-8 text-center bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-sm space-y-2">
-                              <Gift className="mx-auto text-slate-400" size={36} />
+                            <div className="p-8 rounded-2xl text-center bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs space-y-2">
+                              <Gift className="mx-auto text-slate-400" size={34} />
                               <h4 className="font-heading font-black text-sm uppercase text-slate-700 dark:text-slate-300">
                                 Tidak Ada Data Pengajuan Bansos
                               </h4>
@@ -9393,7 +9691,7 @@ export default function AdminModal({
                             {filtered.map((claim) => (
                               <div
                                 key={claim.id}
-                                className="card-brutal p-4 bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4"
+                                className="p-4 rounded-2xl bg-white dark:bg-[#1E212B] border border-black/15 dark:border-white/10 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4"
                               >
                                 {/* Left Section: KTP Thumbnail + Profile Details */}
                                 <div className="flex items-start gap-3.5 flex-1 min-w-0">
@@ -9407,7 +9705,7 @@ export default function AdminModal({
                                           `KTP IC - ${claim.fullName} (${claim.citizenId})`
                                         )
                                       }
-                                      className="group relative w-16 h-16 sm:w-20 sm:h-20 bg-slate-900 border border-black/20 dark:border-white/15 shrink-0 overflow-hidden shadow-xs cursor-pointer hover:border-[#FACC15]"
+                                      className="group relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-slate-900 border border-black/15 dark:border-white/15 shrink-0 overflow-hidden shadow-xs cursor-pointer hover:border-[#FACC15]"
                                       title="Klik untuk melihat foto KTP IC lengkap"
                                     >
                                       <img
@@ -9421,16 +9719,18 @@ export default function AdminModal({
                                       </div>
                                     </button>
                                   ) : (
-                                    <div className="w-16 h-16 sm:w-20 sm:h-20 bg-slate-200 dark:bg-slate-800 border border-black/20 dark:border-white/15 flex flex-col items-center justify-center text-slate-500 shrink-0">
+                                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-slate-100 dark:bg-[#14161F] border border-black/15 dark:border-white/10 flex flex-col items-center justify-center text-slate-500 shrink-0">
                                       <User size={20} />
-                                      <span className="text-[9px] font-black uppercase mt-1">No KTP</span>
+                                      <span className="text-[9px] font-black uppercase mt-1">
+                                        {claim.ktpPurgedAt ? "KTP Bersih" : "No KTP"}
+                                      </span>
                                     </div>
                                   )}
 
                                   {/* Details */}
                                   <div className="flex-1 min-w-0 space-y-1">
                                     <div className="flex items-center gap-2 flex-wrap">
-                                      <span className="font-mono font-black text-xs px-2 py-0.5 bg-black text-[#FACC15] border border-black shadow-xs tracking-wide select-all">
+                                      <span className="font-mono font-black text-xs px-2 py-0.5 rounded-lg bg-slate-900 text-[#FACC15] border border-slate-700 tracking-wide select-all">
                                         {claim.claimCode}
                                       </span>
                                       <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100 truncate">
@@ -9449,7 +9749,7 @@ export default function AdminModal({
 
                                     {/* Package info & timeline */}
                                     <div className="flex items-center gap-2 text-[11px] pt-1 flex-wrap">
-                                      <span className="font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 border border-emerald-600">
+                                      <span className="font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-lg border border-emerald-400/50">
                                         {claim.programTitle ? `${claim.programTitle}: ` : ""}
                                         {Array.isArray(claim.packageItems)
                                           ? claim.packageItems.join(" + ")
@@ -9470,14 +9770,13 @@ export default function AdminModal({
                                 </div>
 
                                 {/* Right Section: Status Toggle & Delete Action */}
-                                <div className="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end border-t md:border-t-0 pt-3 md:pt-0 border-black/10 dark:border-white/10 shrink-0">
-                                  {/* 1-Click Status Toggle Button with explicit colors */}
+                                <div className="flex items-center gap-2 w-full md:w-auto justify-between md:justify-end border-t md:border-t-0 pt-3 md:pt-0 border-black/10 dark:border-white/10 shrink-0">
+                                  {/* 1-Click Status Toggle Button */}
                                   {claim.claimed ? (
                                     <button
                                       type="button"
                                       onClick={() => handleToggleBansos(claim)}
-                                      style={{ backgroundColor: "#059669", color: "#FFFFFF" }}
-                                      className="py-2 px-3.5 border border-black/20 dark:border-white/15 font-heading font-black text-xs uppercase shadow-xs active:translate-x-0.5 active:translate-y-0.5 flex items-center gap-1.5 transition-colors cursor-pointer"
+                                      className="py-2 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500/70 font-heading font-black text-xs uppercase shadow-xs active:translate-y-0.5 flex items-center gap-1.5 transition-all cursor-pointer"
                                       title="Status SUDAH DIAMBIL. Klik untuk kembalikan ke BELUM DIAMBIL jika keliru."
                                     >
                                       <Check size={14} className="stroke-[3]" />
@@ -9487,8 +9786,7 @@ export default function AdminModal({
                                     <button
                                       type="button"
                                       onClick={() => handleToggleBansos(claim)}
-                                      style={{ backgroundColor: "#FACC15", color: "#111827" }}
-                                      className="py-2 px-3.5 border border-black/20 dark:border-white/15 font-heading font-black text-xs uppercase shadow-xs active:translate-x-0.5 active:translate-y-0.5 flex items-center gap-1.5 transition-colors cursor-pointer"
+                                      className="py-2 px-3.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 border border-amber-500/70 font-heading font-black text-xs uppercase shadow-xs active:translate-y-0.5 flex items-center gap-1.5 transition-all cursor-pointer"
                                       title="Status BELUM DIAMBIL. Klik untuk tandai SUDAH DIAMBIL saat penyerahan."
                                     >
                                       <Clock size={14} className="stroke-[3]" />
@@ -9500,7 +9798,7 @@ export default function AdminModal({
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteBansos(claim)}
-                                    className="p-2 bg-white dark:bg-slate-800 text-red-600 hover:bg-red-600 hover:text-white border border-black/20 dark:border-white/15 shadow-xs transition-colors cursor-pointer active:translate-x-0.5 active:translate-y-0.5"
+                                    className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-600 hover:text-white border border-rose-300/60 dark:border-rose-700/50 shadow-xs transition-all cursor-pointer active:translate-y-0.5"
                                     title="Hapus data klaim ini"
                                   >
                                     <Trash2 size={15} />
@@ -9514,7 +9812,8 @@ export default function AdminModal({
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {/* Tab 5: Security */}
               {activeTab === "security" && (
@@ -9896,11 +10195,13 @@ export default function AdminModal({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-xl max-h-[92vh] rounded-xl border border-black/15 dark:border-white/10 shadow-2xl bg-[#FFFDF9] dark:bg-[#1A1D27] overflow-hidden flex flex-col text-slate-900 dark:text-slate-100">
+          <div className="w-full max-w-xl max-h-[92vh] rounded-2xl border border-black/15 dark:border-white/10 shadow-2xl bg-[#FFFDF9] dark:bg-[#1A1D27] overflow-hidden flex flex-col text-slate-900 dark:text-slate-100">
             {/* Header Modal */}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-black/15 bg-[#FACC15] text-slate-950">
-              <div className="flex items-center gap-2">
-                <Ticket size={20} className="text-[#DC2626]" />
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-white/85 border border-amber-600/30 flex items-center justify-center shrink-0">
+                  <Ticket size={18} className="text-[#DC2626]" />
+                </div>
                 <h4 className="font-heading font-black text-sm uppercase">
                   {editingEvent.id ? "Edit Konfigurasi Event" : "Buat Event Komunitas Baru"}
                 </h4>
@@ -9908,7 +10209,7 @@ export default function AdminModal({
               <button
                 type="button"
                 onClick={() => setEditingEvent(null)}
-                className="w-7 h-7 rounded border border-black bg-white flex items-center justify-center font-bold cursor-pointer"
+                className="w-8 h-8 rounded-lg border border-black/15 bg-white/90 hover:bg-white flex items-center justify-center font-bold cursor-pointer transition-colors"
                 title="Batal"
               >
                 <X size={16} />
@@ -9928,7 +10229,7 @@ export default function AdminModal({
                   placeholder="Contoh: Pizzarena : Civilian Street Fight"
                   value={editingEvent.title}
                   onChange={(e) => setEditingEvent({ ...editingEvent, title: e.target.value })}
-                  className="input-field w-full text-xs font-bold"
+                  className="input-field w-full rounded-xl text-xs font-bold"
                 />
               </div>
 
@@ -9943,7 +10244,7 @@ export default function AdminModal({
                     placeholder="LSM Paguyuban Pizza Sandy Shores"
                     value={editingEvent.organizer}
                     onChange={(e) => setEditingEvent({ ...editingEvent, organizer: e.target.value })}
-                    className="input-field w-full text-xs"
+                    className="input-field w-full rounded-xl text-xs"
                   />
                 </div>
                 <div>
@@ -9955,7 +10256,7 @@ export default function AdminModal({
                     placeholder="Turnamen Tarung Bebas Resmi Khusus Warga Sipil"
                     value={editingEvent.tagline}
                     onChange={(e) => setEditingEvent({ ...editingEvent, tagline: e.target.value })}
-                    className="input-field w-full text-xs"
+                    className="input-field w-full rounded-xl text-xs"
                   />
                 </div>
               </div>
@@ -9967,15 +10268,16 @@ export default function AdminModal({
                   <label className="block text-xs font-heading font-black uppercase text-slate-800 dark:text-slate-200 mb-1">
                     Status Pendaftaran
                   </label>
-                  <select
+                  <BrutalistSelect
+                    ariaLabel="Status Pendaftaran Event"
                     value={editingEvent.status}
-                    onChange={(e) => setEditingEvent({ ...editingEvent, status: e.target.value })}
-                    className="input-field w-full text-xs font-bold cursor-pointer"
-                  >
-                    <option value="OPEN">DIBUKA (Hijau)</option>
-                    <option value="CLOSED">DITUTUP (Merah)</option>
-                    <option value="DRAFT">DRAF (Disimpan)</option>
-                  </select>
+                    onChange={(val) => setEditingEvent({ ...editingEvent, status: val })}
+                    options={[
+                      { value: "OPEN", label: "DIBUKA", subtext: "Pendaftaran aktif" },
+                      { value: "CLOSED", label: "DITUTUP", subtext: "Pendaftaran ditutup" },
+                      { value: "DRAFT", label: "DRAF", subtext: "Disimpan sementara" },
+                    ]}
+                  />
                 </div>
 
                 {/* Biaya Pendaftaran */}
@@ -9988,7 +10290,7 @@ export default function AdminModal({
                     placeholder="Contoh: $10.000 USD / Gratis"
                     value={editingEvent.entryFee}
                     onChange={(e) => setEditingEvent({ ...editingEvent, entryFee: e.target.value })}
-                    className="input-field w-full text-xs font-mono font-bold"
+                    className="input-field w-full rounded-xl text-xs font-mono font-bold"
                   />
                 </div>
 
@@ -10002,15 +10304,15 @@ export default function AdminModal({
                     placeholder="Contoh: PZR-CIV / PPS-EVT"
                     value={editingEvent.ticketPrefix}
                     onChange={(e) => setEditingEvent({ ...editingEvent, ticketPrefix: e.target.value.toUpperCase() })}
-                    className="input-field w-full text-xs font-mono font-black uppercase"
+                    className="input-field w-full rounded-xl text-xs font-mono font-black uppercase"
                   />
                 </div>
               </div>
 
               {/* Syarat Validasi Form (Checkboxes) */}
-              <div className="p-3 bg-amber-50/70 dark:bg-[#14161F] border border-black/20 dark:border-white/15/20 dark:border-white/10 rounded-lg flex flex-col gap-2">
+              <div className="p-3.5 bg-amber-50/50 dark:bg-[#1E212B] border border-black/15 dark:border-white/10 rounded-xl flex flex-col gap-2">
                 <span className="font-heading font-black uppercase text-xs text-slate-900 dark:text-slate-100">
-                  Pengaturan Validasi Formulir & Syarat:
+                  Pengaturan Validasi Formulir &amp; Syarat:
                 </span>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
@@ -10021,7 +10323,7 @@ export default function AdminModal({
                       onChange={(e) => setEditingEvent({ ...editingEvent, requireOcr: e.target.checked })}
                       className="w-4 h-4 accent-[#DC2626]"
                     />
-                    <span>Wajib Scan OCR KTP & HUD</span>
+                    <span>Wajib Scan OCR KTP &amp; HUD</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer font-medium">
@@ -10067,17 +10369,14 @@ export default function AdminModal({
               </div>
 
               {/* Syarat Wajib Peserta (Editable List Mengurut 1, 2, 3 ke Bawah) */}
-              <div className="p-3.5 bg-amber-50/70 dark:bg-[#14161F] border border-black/20 dark:border-white/15/20 dark:border-white/10 rounded-lg flex flex-col gap-2">
-                <div className="flex items-center justify-between">
+              <div className="p-3.5 bg-amber-50/50 dark:bg-[#1E212B] border border-black/15 dark:border-white/10 rounded-xl flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <FileText size={15} className="text-[#DC2626]" />
+                    <FileText size={15} className="text-[#DC2626] dark:text-[#FACC15]" />
                     <label className="block text-xs font-heading font-black uppercase text-slate-800 dark:text-slate-200">
-                      Syarat Wajib Peserta (Tampil Mengurut 1, 2, 3 ke Bawah)
+                      Syarat Wajib Peserta (1 Baris = 1 Nomor Urut)
                     </label>
                   </div>
-                  <span className="text-[10px] font-mono text-slate-500 font-bold">
-                    1 baris = 1 nomor urut
-                  </span>
                 </div>
 
                 <textarea
@@ -10094,17 +10393,17 @@ export default function AdminModal({
                     })
                   }
                   placeholder={`Contoh:\nKhusus warga sipil / Civilian (Freelancer)\nWajib No Gang (Unaffiliated)\nBiaya pendaftaran $10.000 USD diserahkan di arena\nWajib membawa KTP IC yang masih berlaku`}
-                  className="input-field w-full text-xs font-medium leading-relaxed font-mono"
+                  className="input-field w-full rounded-xl text-xs font-medium leading-relaxed font-mono"
                 />
 
                 <p className="text-[10px] text-slate-600 dark:text-slate-400">
-                  💡 <strong>Tips:</strong> Tekan <kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 font-mono text-[9px] border border-black/30">Enter</kbd> untuk membuat butir baru. Setiap baris teks otomatis tampil dengan nomor urut <strong>1, 2, 3...</strong> menurun ke bawah di formulir pendaftaran warga.
+                  Tekan <kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 font-mono text-[9px] border border-black/15 dark:border-white/15">Enter</kbd> untuk membuat butir baru. Setiap baris otomatis tampil bernomor urut <strong>1, 2, 3...</strong> di formulir pendaftaran warga.
                 </p>
               </div>
 
               {/* Pengaturan Pop-up Messenger Web */}
-              <div className="p-3 bg-slate-50 dark:bg-[#14161F] border border-black/20 dark:border-white/15/20 dark:border-white/10 rounded-lg flex flex-col gap-2">
-                <div className="flex items-center justify-between">
+              <div className="p-3.5 bg-slate-50 dark:bg-[#1E212B] border border-black/15 dark:border-white/10 rounded-xl flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="font-heading font-black uppercase text-xs text-slate-900 dark:text-slate-100">
                     Pengaturan Notifikasi Messenger Web:
                   </span>
@@ -10128,7 +10427,7 @@ export default function AdminModal({
                     value={editingEvent.messengerHeading || ""}
                     onChange={(e) => setEditingEvent({ ...editingEvent, messengerHeading: e.target.value })}
                     placeholder="Contoh: Ada Event Baru!"
-                    className="input-field w-full text-xs"
+                    className="input-field w-full rounded-xl text-xs"
                   />
                 </div>
 
@@ -10141,7 +10440,7 @@ export default function AdminModal({
                     value={editingEvent.messengerMessage || ""}
                     onChange={(e) => setEditingEvent({ ...editingEvent, messengerMessage: e.target.value })}
                     placeholder="Tulis pesan ajakan chat yang menarik untuk pengunjung web..."
-                    className="input-field w-full text-xs"
+                    className="input-field w-full rounded-xl text-xs"
                   />
                 </div>
               </div>
@@ -10149,30 +10448,30 @@ export default function AdminModal({
               {/* Deskripsi Event */}
               <div>
                 <label className="block text-xs font-heading font-black uppercase text-slate-800 dark:text-slate-200 mb-1">
-                  Deskripsi & Aturan Lengkap Event
+                  Deskripsi &amp; Aturan Lengkap Event
                 </label>
                 <textarea
                   rows={2}
                   value={editingEvent.description || ""}
                   onChange={(e) => setEditingEvent({ ...editingEvent, description: e.target.value })}
                   placeholder="Keterangan format turnamen, lokasi penimbangan badan, hadiah, dll."
-                  className="input-field w-full text-xs"
+                  className="input-field w-full rounded-xl text-xs"
                 />
               </div>
 
               {/* Form Buttons */}
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-black/10 dark:border-white/10">
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-black/10 dark:border-white/10">
                 <button
                   type="button"
                   onClick={() => setEditingEvent(null)}
-                  className="btn py-2 px-4 bg-white dark:bg-[#1E222D] text-slate-800 dark:text-slate-200 border border-black/20 dark:border-white/15 font-bold text-xs"
+                  className="py-2 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-black/15 dark:border-white/10 font-bold text-xs cursor-pointer transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingEvent}
-                  className="btn py-2 px-5 bg-[#FACC15] hover:bg-yellow-400 text-slate-950 font-heading font-black border border-black/20 dark:border-white/15 shadow-xs text-xs flex items-center gap-1.5 active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-50 cursor-pointer"
+                  className="py-2 px-5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 font-heading font-black border border-amber-500/70 shadow-xs text-xs flex items-center gap-1.5 active:translate-y-0.5 disabled:opacity-50 cursor-pointer transition-all"
                 >
                   <Save size={14} className="text-[#DC2626]" />
                   <span>{isSavingEvent ? "Menyimpan Event..." : "Simpan Konfigurasi Event"}</span>
@@ -10190,11 +10489,13 @@ export default function AdminModal({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-xl max-h-[92vh] rounded-xl border border-black/15 dark:border-white/10 shadow-2xl bg-[#FFFDF9] dark:bg-[#1A1D27] overflow-hidden flex flex-col text-slate-900 dark:text-slate-100">
+          <div className="w-full max-w-xl max-h-[92vh] rounded-2xl border border-black/15 dark:border-white/10 shadow-2xl bg-[#FFFDF9] dark:bg-[#1A1D27] overflow-hidden flex flex-col text-slate-900 dark:text-slate-100">
             {/* Header Modal */}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-black/15 bg-[#FACC15] text-slate-950">
-              <div className="flex items-center gap-2">
-                <Gift size={20} className="text-[#059669]" />
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-white/85 border border-amber-600/30 flex items-center justify-center shrink-0">
+                  <Gift size={18} className="text-[#DC2626]" />
+                </div>
                 <h4 className="font-heading font-black text-sm uppercase">
                   {editingBansosProgram.id ? "Edit Program Bansos" : "Buat Program Bansos Baru"}
                 </h4>
@@ -10202,7 +10503,7 @@ export default function AdminModal({
               <button
                 type="button"
                 onClick={() => setEditingBansosProgram(null)}
-                className="w-7 h-7 rounded border border-black bg-white flex items-center justify-center font-bold cursor-pointer"
+                className="w-8 h-8 rounded-lg border border-black/15 bg-white/90 hover:bg-white flex items-center justify-center font-bold cursor-pointer transition-colors"
                 title="Batal"
               >
                 <X size={16} />
@@ -10222,7 +10523,7 @@ export default function AdminModal({
                   placeholder="Contoh: Bantuan Sosial Warga Sandy Shores"
                   value={editingBansosProgram.title}
                   onChange={(e) => setEditingBansosProgram({ ...editingBansosProgram, title: e.target.value })}
-                  className="input-field w-full text-xs font-bold"
+                  className="input-field w-full rounded-xl text-xs font-bold"
                 />
               </div>
 
@@ -10236,7 +10537,7 @@ export default function AdminModal({
                   placeholder="Contoh: Program Kepedulian LSM Paguyuban Pizza Sandy Shores"
                   value={editingBansosProgram.tagline}
                   onChange={(e) => setEditingBansosProgram({ ...editingBansosProgram, tagline: e.target.value })}
-                  className="input-field w-full text-xs"
+                  className="input-field w-full rounded-xl text-xs"
                 />
               </div>
 
@@ -10246,14 +10547,37 @@ export default function AdminModal({
                   <label className="block text-xs font-heading font-black uppercase text-slate-800 dark:text-slate-200 mb-1">
                     Status Program
                   </label>
-                  <select
+                  <BrutalistSelect
+                    ariaLabel="Status Program Bansos"
                     value={editingBansosProgram.status}
-                    onChange={(e) => setEditingBansosProgram({ ...editingBansosProgram, status: e.target.value })}
-                    className="input-field w-full text-xs font-bold"
-                  >
-                    <option value="ACTIVE">ACTIVE (Dapat Diajukan Warga)</option>
-                    <option value="INACTIVE">INACTIVE (Nonaktif / Arsip)</option>
-                  </select>
+                    disabled={editingBansosProgram.status === "COMPLETED"}
+                    onChange={(val) => {
+                      if (editingBansosProgram.status === "COMPLETED") return;
+                      setEditingBansosProgram({ ...editingBansosProgram, status: val });
+                    }}
+                    options={
+                      editingBansosProgram.status === "COMPLETED"
+                        ? [
+                            {
+                              value: "COMPLETED",
+                              label: "SELESAI (Terkunci Permanen)",
+                              subtext: "Tidak bisa diaktifkan lagi",
+                            },
+                          ]
+                        : [
+                            {
+                              value: "ACTIVE",
+                              label: "AKTIF",
+                              subtext: "Dapat diajukan warga di /bansos",
+                            },
+                            {
+                              value: "INACTIVE",
+                              label: "NONAKTIF",
+                              subtext: "Dijeda sementara",
+                            },
+                          ]
+                    }
+                  />
                 </div>
 
                 <div>
@@ -10267,14 +10591,14 @@ export default function AdminModal({
                     placeholder="2500"
                     value={editingBansosProgram.totalCash ?? ""}
                     onChange={(e) => handleTotalCashChange(e.target.value)}
-                    className="input-field w-full text-xs font-mono font-bold"
+                    className="input-field w-full rounded-xl text-xs font-mono font-bold"
                   />
                 </div>
               </div>
 
               {/* Daftar Barang / Komoditas Paket Bansos */}
-              <div className="p-3 bg-amber-50/50 dark:bg-[#1E212B] border border-black/20 dark:border-white/15/40 rounded-lg flex flex-col gap-2.5">
-                <div className="flex items-center justify-between pb-1 border-b border-black/10 dark:border-white/10">
+              <div className="p-3.5 bg-amber-50/50 dark:bg-[#1E212B] border border-black/15 dark:border-white/10 rounded-xl flex flex-col gap-2.5">
+                <div className="flex items-center justify-between pb-1.5 border-b border-black/10 dark:border-white/10">
                   <span className="font-heading font-black text-xs uppercase text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                     <Package size={14} className="text-amber-600" />
                     <span>Daftar Isi Paket Barang (Komoditas)</span>
@@ -10282,17 +10606,18 @@ export default function AdminModal({
                   <button
                     type="button"
                     onClick={handleAddBansosItem}
-                    className="py-1 px-2.5 bg-[#FACC15] hover:bg-yellow-400 text-slate-950 font-heading font-black text-[11px] border border-black shadow-xs cursor-pointer"
+                    className="py-1.5 px-2.5 rounded-lg bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 font-heading font-black text-[11px] border border-amber-500/70 shadow-xs inline-flex items-center gap-1 cursor-pointer transition-colors"
                   >
-                    + Tambah Barang
+                    <Plus size={12} className="text-[#DC2626]" />
+                    <span>Tambah Barang</span>
                   </button>
                 </div>
 
-                <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
+                <div className="flex flex-col gap-2">
                   {(editingBansosProgram.items || []).map((it, idx) => (
                     <div
                       key={idx}
-                      className="p-2 bg-white dark:bg-[#14161F] border border-black/30 rounded flex items-center gap-2"
+                      className="p-2.5 bg-white dark:bg-[#14161F] border border-black/15 dark:border-white/10 rounded-xl flex flex-col sm:flex-row sm:items-center gap-2"
                     >
                       {/* Nama Barang */}
                       <input
@@ -10300,70 +10625,77 @@ export default function AdminModal({
                         placeholder="Nama Barang (contoh: 2 Jerigen Bensin)"
                         value={it.name}
                         onChange={(e) => handleUpdateBansosItem(idx, "name", e.target.value)}
-                        className="input-field flex-1 text-xs font-bold py-1 px-2"
+                        className="input-field flex-1 rounded-lg text-xs font-bold py-1.5 px-2.5"
                       />
 
-                      {/* Icon Select */}
-                      <select
-                        value={it.icon || "Gift"}
-                        onChange={(e) => handleUpdateBansosItem(idx, "icon", e.target.value)}
-                        className="input-field text-xs py-1 px-2 font-mono"
-                      >
-                        <option value="Fuel">⛽ Fuel (Bensin)</option>
-                        <option value="Utensils">🥫 Utensils (Makanan)</option>
-                        <option value="DollarSign">💵 Dollar (Uang)</option>
-                        <option value="ShoppingBag">🛍️ Shopping (Sembako)</option>
-                        <option value="Wheat">🌾 Wheat (Bibit)</option>
-                        <option value="Package">📦 Package</option>
-                        <option value="Gift">🎁 Gift</option>
-                      </select>
+                      <div className="flex items-center gap-2">
+                        {/* Icon Select */}
+                        <div className="w-36 shrink-0">
+                          <BrutalistSelect
+                            compact
+                            ariaLabel={`Ikon Barang ${idx + 1}`}
+                            value={it.icon || "Gift"}
+                            onChange={(val) => handleUpdateBansosItem(idx, "icon", val)}
+                            options={[
+                              { value: "Fuel", label: "Bensin / BBM" },
+                              { value: "Utensils", label: "Makanan" },
+                              { value: "DollarSign", label: "Uang Tunai" },
+                              { value: "ShoppingBag", label: "Sembako" },
+                              { value: "Wheat", label: "Bibit / Tani" },
+                              { value: "Package", label: "Paket Barang" },
+                              { value: "Gift", label: "Hadiah / Umum" },
+                            ]}
+                          />
+                        </div>
 
-                      {/* Keterangan */}
-                      <input
-                        type="text"
-                        placeholder="Ket (opsional)"
-                        value={it.desc || ""}
-                        onChange={(e) => handleUpdateBansosItem(idx, "desc", e.target.value)}
-                        className="input-field w-28 text-[11px] py-1 px-2"
-                      />
+                        {/* Keterangan */}
+                        <input
+                          type="text"
+                          placeholder="Ket (opsional)"
+                          value={it.desc || ""}
+                          onChange={(e) => handleUpdateBansosItem(idx, "desc", e.target.value)}
+                          className="input-field w-28 rounded-lg text-[11px] py-1.5 px-2.5"
+                        />
 
-                      {/* Tombol Hapus */}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveBansosItem(idx)}
-                        className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                        title="Hapus barang ini"
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                        {/* Tombol Hapus */}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBansosItem(idx)}
+                          className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer shrink-0 transition-colors"
+                          title="Hapus barang ini"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
                   ))}
                   {(editingBansosProgram.items || []).length === 0 && (
                     <p className="text-[11px] text-slate-500 italic text-center py-2">
-                      Belum ada barang dalam paket. Klik "+ Tambah Barang" di atas.
+                      Belum ada barang dalam paket. Klik &quot;Tambah Barang&quot; di atas.
                     </p>
                   )}
                 </div>
               </div>
 
               {/* Pengaturan Pop-up Messenger */}
-              <div className="p-3 bg-yellow-50/60 dark:bg-[#1E212B] border border-black/20 dark:border-white/15/40 rounded-lg flex flex-col gap-2.5">
-                <label className="flex items-center gap-2 cursor-pointer font-heading font-black text-xs uppercase text-slate-900 dark:text-slate-100">
+              <div className="p-3.5 bg-amber-50/50 dark:bg-[#1E212B] border border-black/15 dark:border-white/10 rounded-xl flex flex-col gap-2.5">
+                <label className={`flex items-center gap-2 font-heading font-black text-xs uppercase text-slate-900 dark:text-slate-100 ${editingBansosProgram.status === "COMPLETED" ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
                   <input
                     type="checkbox"
-                    checked={editingBansosProgram.showMessengerNotification !== false}
+                    disabled={editingBansosProgram.status === "COMPLETED"}
+                    checked={editingBansosProgram.status !== "COMPLETED" && editingBansosProgram.showMessengerNotification !== false}
                     onChange={(e) =>
                       setEditingBansosProgram({
                         ...editingBansosProgram,
                         showMessengerNotification: e.target.checked,
                       })
                     }
-                    className="w-4 h-4 accent-[#059669] cursor-pointer"
+                    className="w-4 h-4 accent-[#059669] cursor-pointer disabled:cursor-not-allowed"
                   />
                   <span>Tampilkan Pop-up Notifikasi Mengambang di Web</span>
                 </label>
 
-                {editingBansosProgram.showMessengerNotification !== false && (
+                {editingBansosProgram.status !== "COMPLETED" && editingBansosProgram.showMessengerNotification !== false && (
                   <div className="flex flex-col gap-2 pt-2 border-t border-black/10 dark:border-white/10">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
@@ -10380,7 +10712,7 @@ export default function AdminModal({
                             })
                           }
                           placeholder="Bansos Warga Sandy Shores"
-                          className="input-field w-full text-xs"
+                          className="input-field w-full rounded-xl text-xs"
                         />
                       </div>
                       <div>
@@ -10397,7 +10729,7 @@ export default function AdminModal({
                             })
                           }
                           placeholder="1 Makanan + $2.500 USD"
-                          className="input-field w-full text-xs"
+                          className="input-field w-full rounded-xl text-xs"
                         />
                       </div>
                     </div>
@@ -10416,7 +10748,7 @@ export default function AdminModal({
                           })
                         }
                         placeholder="Tulis pesan pengumuman singkat yang ramah kepada warga..."
-                        className="input-field w-full text-xs"
+                        className="input-field w-full rounded-xl text-xs"
                       />
                     </div>
                   </div>
@@ -10426,7 +10758,7 @@ export default function AdminModal({
               {/* Syarat & Aturan */}
               <div>
                 <label className="block text-xs font-heading font-black uppercase text-slate-800 dark:text-slate-200 mb-1">
-                  Syarat & Ketentuan Pengambilan (1 Baris Per Aturan)
+                  Syarat &amp; Ketentuan Pengambilan (1 Baris Per Aturan)
                 </label>
                 <textarea
                   rows={3}
@@ -10442,23 +10774,23 @@ export default function AdminModal({
                     })
                   }
                   placeholder="Wajib mengunggah foto KTP IC yang jelas&#10;1 Citizen ID (CID) hanya berhak menerima 1 kali bantuan"
-                  className="input-field w-full text-xs"
+                  className="input-field w-full rounded-xl text-xs"
                 />
               </div>
 
               {/* Form Buttons */}
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-black/10 dark:border-white/10">
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-black/10 dark:border-white/10">
                 <button
                   type="button"
                   onClick={() => setEditingBansosProgram(null)}
-                  className="btn py-2 px-4 bg-white dark:bg-[#1E222D] text-slate-800 dark:text-slate-200 border border-black/20 dark:border-white/15 font-bold text-xs"
+                  className="py-2 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-black/15 dark:border-white/10 font-bold text-xs cursor-pointer transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingBansosProgram}
-                  className="btn py-2 px-5 bg-[#059669] hover:bg-[#047857] text-white font-heading font-black border border-black/20 dark:border-white/15 shadow-xs text-xs flex items-center gap-1.5 active:translate-x-0.5 active:translate-y-0.5 disabled:opacity-50 cursor-pointer"
+                  className="py-2 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-heading font-black border border-emerald-500/70 shadow-xs text-xs flex items-center gap-1.5 active:translate-y-0.5 disabled:opacity-50 cursor-pointer transition-all"
                 >
                   <Save size={14} className="text-[#FACC15]" />
                   <span>{isSavingBansosProgram ? "Menyimpan Program..." : "Simpan Program Bansos"}</span>
@@ -12011,12 +12343,14 @@ export default function AdminModal({
           <div
             role="dialog"
             aria-modal="true"
-            onClick={() =>
-              setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" })
-            }
+            onClick={() => {
+              if (!bulkPhotoLinkModal.isImporting) {
+                setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "", isImporting: false, progress: null });
+              }
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" });
+              if (e.key === "Escape" && !bulkPhotoLinkModal.isImporting) {
+                setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "", isImporting: false, progress: null });
               }
             }}
             className="fixed inset-0 z-[130] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
@@ -12033,7 +12367,7 @@ export default function AdminModal({
                   </div>
                   <div className="min-w-0">
                     <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
-                      Tambah Link Foto HD (Bisa Banyak Sekaligus)
+                      Tambah Link Foto HD (Auto-Simpan Catbox)
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
                       Album: {targetTitle}
@@ -12042,10 +12376,11 @@ export default function AdminModal({
                 </div>
                 <button
                   type="button"
+                  disabled={bulkPhotoLinkModal.isImporting}
                   onClick={() =>
-                    setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" })
+                    setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "", isImporting: false, progress: null })
                   }
-                  className="w-8 h-8 rounded-lg border border-black/15 dark:border-white/10 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-lg border border-black/15 dark:border-white/10 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                   title="Tutup (Esc)"
                 >
                   <X size={16} />
@@ -12059,11 +12394,12 @@ export default function AdminModal({
                     Tempel 1 atau Banyak URL Gambar (Discord, Imgur, PostImages, dll)
                   </label>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                    Pisahkan dengan baris baru (Enter), spasi, atau koma. Semua link valid otomatis masuk sekaligus tanpa kompresi dan tanpa membebani database.
+                    Pisahkan dengan baris baru (Enter), spasi, atau koma. Semua link otomatis disimpan permanen ke Catbox HD agar tidak kadaluarsa setelah 24 jam.
                   </p>
                   <textarea
                     rows={6}
                     autoFocus
+                    disabled={bulkPhotoLinkModal.isImporting}
                     value={bulkPhotoLinkModal.rawInput}
                     onChange={(e) =>
                       setBulkPhotoLinkModal((prev) => ({
@@ -12072,9 +12408,9 @@ export default function AdminModal({
                       }))
                     }
                     placeholder={
-                      "https://cdn.discordapp.com/attachments/.../foto1.png\nhttps://i.imgur.com/contoh2.jpg\nhttps://i.postimg.cc/contoh3.webp"
+                      "https://cdn.discordapp.com/attachments/.../foto1.png\nhttps://i.imgur.com/contoh2.jpg\nhttps://files.catbox.moe/contoh3.webp"
                     }
-                    className="input-field w-full p-3 text-xs font-mono bg-slate-50 dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 rounded-xl leading-relaxed resize-y"
+                    className="input-field w-full p-3 text-xs font-mono bg-slate-50 dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 rounded-xl leading-relaxed resize-y disabled:opacity-60"
                   />
                 </div>
 
@@ -12141,24 +12477,38 @@ export default function AdminModal({
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/10 dark:border-white/10">
                   <button
                     type="button"
+                    disabled={bulkPhotoLinkModal.isImporting}
                     onClick={() =>
-                      setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "" })
+                      setBulkPhotoLinkModal({ isOpen: false, galleryIndex: null, rawInput: "", isImporting: false, progress: null })
                     }
-                    className="btn py-2 px-3.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-heading font-black border border-black/15 dark:border-white/10 rounded-lg cursor-pointer"
+                    className="btn py-2 px-3.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-heading font-black border border-black/15 dark:border-white/10 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
-                    disabled={parsedPreview.validUrls.length === 0}
+                    disabled={parsedPreview.validUrls.length === 0 || bulkPhotoLinkModal.isImporting}
                     className="btn py-2 px-4 bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 text-xs font-heading font-black border border-black/25 shadow-xs flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer rounded-lg"
                   >
-                    <Plus size={14} className="text-[#DC2626]" />
-                    <span>
-                      {parsedPreview.validUrls.length > 0
-                        ? `Tambahkan ${parsedPreview.validUrls.length} Foto HD`
-                        : "Tambahkan Foto HD"}
-                    </span>
+                    {bulkPhotoLinkModal.isImporting ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin text-[#DC2626]" />
+                        <span>
+                          {bulkPhotoLinkModal.progress
+                            ? `Menyimpan ke Catbox (${bulkPhotoLinkModal.progress.done}/${bulkPhotoLinkModal.progress.total})...`
+                            : "Menyimpan ke Catbox..."}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus size={14} className="text-[#DC2626]" />
+                        <span>
+                          {parsedPreview.validUrls.length > 0
+                            ? `Simpan ${parsedPreview.validUrls.length} Foto ke Catbox`
+                            : "Simpan Foto ke Catbox"}
+                        </span>
+                      </>
+                    )}
                   </button>
                 </div>
               </form>
@@ -12169,27 +12519,15 @@ export default function AdminModal({
 
       {/* Modal Dialog: Pasang Foto Profil Pengurus / Staf via Link HD */}
       {orgPhotoLinkModal.isOpen && (() => {
-        const cleanUrlPreview = String(orgPhotoLinkModal.urlInput || "")
-          .trim()
-          .replace(/^[<("']+|[>)"']+$/g, "");
-        const isValidUrlPreview = /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrlPreview);
+        const cleanUrlPreview = normalizeCatboxProxyUrl(orgPhotoLinkModal.urlInput);
+        const isValidUrlPreview = isValidPhotoLinkInput(cleanUrlPreview);
 
         return (
           <div
             role="dialog"
             aria-modal="true"
-            onClick={() =>
-              setOrgPhotoLinkModal({
-                isOpen: false,
-                targetType: null,
-                memberIndex: null,
-                subIndex: null,
-                targetLabel: "",
-                urlInput: "",
-              })
-            }
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
+            onClick={() => {
+              if (!orgPhotoLinkModal.isImporting) {
                 setOrgPhotoLinkModal({
                   isOpen: false,
                   targetType: null,
@@ -12197,6 +12535,20 @@ export default function AdminModal({
                   subIndex: null,
                   targetLabel: "",
                   urlInput: "",
+                  isImporting: false,
+                });
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && !orgPhotoLinkModal.isImporting) {
+                setOrgPhotoLinkModal({
+                  isOpen: false,
+                  targetType: null,
+                  memberIndex: null,
+                  subIndex: null,
+                  targetLabel: "",
+                  urlInput: "",
+                  isImporting: false,
                 });
               }
             }}
@@ -12214,7 +12566,7 @@ export default function AdminModal({
                   </div>
                   <div className="min-w-0">
                     <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
-                      Foto Profil via Link HD
+                      Foto Profil via Link HD (Auto-Catbox)
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
                       {orgPhotoLinkModal.targetLabel || "Pengurus & Divisi"}
@@ -12223,6 +12575,7 @@ export default function AdminModal({
                 </div>
                 <button
                   type="button"
+                  disabled={orgPhotoLinkModal.isImporting}
                   onClick={() =>
                     setOrgPhotoLinkModal({
                       isOpen: false,
@@ -12231,9 +12584,10 @@ export default function AdminModal({
                       subIndex: null,
                       targetLabel: "",
                       urlInput: "",
+                      isImporting: false,
                     })
                   }
-                  className="w-8 h-8 rounded-lg border border-black/15 dark:border-white/10 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-lg border border-black/15 dark:border-white/10 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                   title="Tutup (Esc)"
                 >
                   <X size={16} />
@@ -12246,11 +12600,12 @@ export default function AdminModal({
                     Tempel URL Foto (Discord, Imgur, PostImages, dll)
                   </label>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                    Kualitas tetap 100% HD tanpa kompresi dan super ringan untuk database struktur pengurus.
+                    Foto otomatis disimpan permanen ke Catbox HD agar tidak kadaluarsa setelah 24 jam dan tetap ringan di database.
                   </p>
                   <input
                     type="text"
                     autoFocus
+                    disabled={orgPhotoLinkModal.isImporting}
                     value={orgPhotoLinkModal.urlInput}
                     onChange={(e) =>
                       setOrgPhotoLinkModal((prev) => ({
@@ -12259,7 +12614,7 @@ export default function AdminModal({
                       }))
                     }
                     placeholder="https://cdn.discordapp.com/attachments/.../profil.png"
-                    className="input-field w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 rounded-xl"
+                    className="input-field w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 rounded-xl disabled:opacity-60"
                   />
                 </div>
 
@@ -12278,7 +12633,7 @@ export default function AdminModal({
                         <div className="min-w-0">
                           <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
                             <CheckCircle2 size={13} />
-                            <span>Link valid siap dipasang</span>
+                            <span>Link valid siap disimpan ke Catbox</span>
                           </span>
                           <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 break-all line-clamp-2">
                             {cleanUrlPreview}
@@ -12297,6 +12652,7 @@ export default function AdminModal({
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/10 dark:border-white/10">
                   <button
                     type="button"
+                    disabled={orgPhotoLinkModal.isImporting}
                     onClick={() =>
                       setOrgPhotoLinkModal({
                         isOpen: false,
@@ -12305,19 +12661,29 @@ export default function AdminModal({
                         subIndex: null,
                         targetLabel: "",
                         urlInput: "",
+                        isImporting: false,
                       })
                     }
-                    className="btn py-2 px-3.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-heading font-black border border-black/15 dark:border-white/10 rounded-lg cursor-pointer"
+                    className="btn py-2 px-3.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-heading font-black border border-black/15 dark:border-white/10 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
-                    disabled={!isValidUrlPreview}
+                    disabled={!isValidUrlPreview || orgPhotoLinkModal.isImporting}
                     className="btn py-2 px-4 bg-[#FACC15] hover:bg-[#EAB308] text-slate-950 text-xs font-heading font-black border border-black/25 shadow-xs flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer rounded-lg"
                   >
-                    <Check size={14} className="text-[#DC2626]" />
-                    <span>Gunakan Foto HD</span>
+                    {orgPhotoLinkModal.isImporting ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin text-[#DC2626]" />
+                        <span>Menyimpan ke Catbox...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check size={14} className="text-[#DC2626]" />
+                        <span>Simpan &amp; Gunakan Foto HD</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </form>

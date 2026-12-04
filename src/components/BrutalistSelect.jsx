@@ -8,6 +8,8 @@ export default function BrutalistSelect({
   placeholder = "Pilih salah satu...",
   className = "",
   ariaLabel = "Pilihan Dropdown",
+  disabled = false,
+  compact = false,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
@@ -60,31 +62,40 @@ export default function BrutalistSelect({
       {/* Trigger Button */}
       <button
         type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setIsOpen((prev) => !prev);
+        }}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-label={ariaLabel}
-        className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-bold text-left rounded-xl bg-white dark:bg-[#141724] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 hover:border-[#FACC15]/80 shadow-sm active:translate-y-0.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+        className={`w-full flex items-center justify-between gap-2 text-xs font-bold text-left rounded-xl bg-white dark:bg-[#141724] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
+          compact ? "px-2.5 py-1.5" : "px-3.5 py-2.5"
+        } ${
+          disabled
+            ? "opacity-60 cursor-not-allowed"
+            : "hover:border-[#FACC15]/80 active:translate-y-0.5 cursor-pointer"
+        }`}
       >
         <span className="truncate pr-1 text-slate-900 dark:text-slate-100">
           {selectedOption.label || placeholder}
         </span>
         <div
-          className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-all duration-200 border ${
+          className={`${compact ? "w-5 h-5" : "w-6 h-6"} rounded-lg flex items-center justify-center shrink-0 transition-all duration-200 border ${
             isOpen
               ? "rotate-180 bg-[#DC2626] text-white border-red-500/70"
               : "bg-[#FACC15]/90 text-[#111827] border-amber-500/50"
           }`}
         >
-          <ChevronDown size={14} strokeWidth={2.5} />
+          <ChevronDown size={compact ? 12 : 14} strokeWidth={2.5} />
         </div>
       </button>
 
       {/* Popover Dropdown Menu */}
-      {isOpen && (
+      {isOpen && !disabled && (
         <div
           role="listbox"
-          className="absolute left-0 top-full mt-1.5 w-full z-[90] rounded-xl bg-white dark:bg-[#0E111B] border border-black/15 dark:border-white/15 shadow-[0_14px_34px_-6px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_40px_-6px_rgba(0,0,0,0.85)] overflow-hidden max-h-60 overflow-y-auto animate-in fade-in zoom-in-95 duration-100"
+          className="absolute left-0 top-full mt-1.5 w-full min-w-[180px] z-[160] rounded-xl bg-white dark:bg-[#0E111B] border border-black/15 dark:border-white/15 shadow-[0_14px_34px_-6px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_40px_-6px_rgba(0,0,0,0.85)] overflow-hidden max-h-60 overflow-y-auto animate-in fade-in zoom-in-95 duration-100"
         >
           {normalizedOptions.map((opt, idx) => {
             const isSelected = opt.value === value;

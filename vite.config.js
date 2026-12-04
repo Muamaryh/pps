@@ -1,11 +1,53 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { importUrlToCatbox } from "./netlify/functions/import-to-catbox.mjs";
+
+function localCatboxDevPlugin() {
+  return {
+    name: "local-catbox-dev-endpoint",
+    configureServer(server) {
+      server.middlewares.use("/.netlify/functions/import-to-catbox", async (req, res) => {
+        if (req.method === "OPTIONS") {
+          res.statusCode = 204;
+          res.end();
+          return;
+        }
+        if (req.method !== "POST") {
+          res.statusCode = 405;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ ok: false, error: "Method not allowed." }));
+          return;
+        }
+        try {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+          const result = await importUrlToCatbox(body?.url);
+          res.statusCode = result.ok ? 200 : result.status || 500;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ ok: false, error: err?.message || "Internal server error." }));
+        }
+      });
+    },
+  };
+}
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), localCatboxDevPlugin()],
   server: {
     port: 5174,
+    proxy: {
+      "/cdn-catbox": {
+        target: "https://files.catbox.moe",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/cdn-catbox/, ""),
+      },
+    },
   },
   build: {
     target: "es2020",
