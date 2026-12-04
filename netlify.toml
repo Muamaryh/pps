@@ -37,12 +37,6 @@
   [headers.values]
     Cache-Control = "public, max-age=2592000, stale-while-revalidate=86400"
 
-# Immutable caching for Catbox permanent HD photo proxy
-[[headers]]
-  for = "/cdn-catbox/*"
-  [headers.values]
-    Cache-Control = "public, max-age=31536000, immutable"
-
 # Security & Best Practices headers
 [[headers]]
   for = "/*"
@@ -50,13 +44,6 @@
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "SAMEORIGIN"
     Referrer-Policy = "strict-origin-when-cross-origin"
-
-# First-party proxy for permanent Catbox HD images (bypasses ISP DNS blocks)
-[[redirects]]
-  from = "/cdn-catbox/*"
-  to = "https://files.catbox.moe/:splat"
-  status = 200
-  force = true
 
 # SPA Fallback redirects
 [[redirects]]

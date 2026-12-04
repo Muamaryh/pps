@@ -1,12 +1,12 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
-import importToCatboxHandler from "./netlify/functions/import-to-catbox.mjs";
+import uploadImageHandler from "./netlify/functions/upload-image.mjs";
 
-function localCatboxDevPlugin() {
+function localImageUploadDevPlugin() {
   return {
-    name: "local-catbox-dev-endpoint",
+    name: "local-image-upload-dev-endpoint",
     configureServer(server) {
-      server.middlewares.use("/.netlify/functions/import-to-catbox", async (req, res) => {
+      server.middlewares.use("/.netlify/functions/upload-image", async (req, res) => {
         try {
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
@@ -16,12 +16,12 @@ function localCatboxDevPlugin() {
             if (typeof v === "string") headers.set(k, v);
             else if (Array.isArray(v)) headers.set(k, v.join(", "));
           }
-          const webReq = new Request("http://localhost/.netlify/functions/import-to-catbox", {
+          const webReq = new Request("http://localhost/.netlify/functions/upload-image", {
             method: req.method || "GET",
             headers,
             body: req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS" ? undefined : rawBody,
           });
-          const webResp = await importToCatboxHandler(webReq);
+          const webResp = await uploadImageHandler(webReq);
           res.statusCode = webResp.status;
           webResp.headers.forEach((value, key) => {
             res.setHeader(key, value);
@@ -45,17 +45,10 @@ export default defineConfig(({ mode }) => {
     process.env.IMGBB_API_KEY = env.IMGBB_API_KEY;
   }
   return {
-  plugins: [react(), localCatboxDevPlugin()],
-  server: {
-    port: 5174,
-    proxy: {
-      "/cdn-catbox": {
-        target: "https://files.catbox.moe",
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/cdn-catbox/, ""),
-      },
+    plugins: [react(), localImageUploadDevPlugin()],
+    server: {
+      port: 5174,
     },
-  },
   build: {
     target: "es2020",
     cssCodeSplit: true,

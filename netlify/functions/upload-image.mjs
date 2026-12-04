@@ -1,67 +1,14 @@
 // ==========================================================================
-// NETLIFY FUNCTION: AUTO-IMPORT EXTERNAL IMAGE URL -> CATBOX.MOE (/cdn-catbox/)
-// With automatic binary image fallback if Catbox rejects AWS Lambda IPs
-// ("Invalid uploader"), so pasted Discord links NEVER fail to save permanently.
+// NETLIFY FUNCTION: PERMANENT HD IMAGE UPLOADER -> IMGBB
+// Supports both direct multipart file uploads ("Unggah File") and remote URL
+// imports ("+ Tambah Link HD", including Discord attachments), with automatic
+// binary fallback when upstream hosting is temporarily unavailable.
 // Zero external dependencies (Node 20+ native fetch/FormData/Blob).
 // ==========================================================================
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB download cap
-const MAX_FALLBACK_BINARY_BYTES = 5.5 * 1024 * 1024; // Netlify 6 MB response cap
-const CATBOX_API_URL = "https://catbox.moe/user/api.php";
+const MAX_FALLBACK_BINARY_BYTES = 5.5 * 1024 * 1024; // Netlify 6 MB payload cap
 const IMGBB_API_URL = "https://api.imgbb.com/1/upload";
-
-function getImgbbApiKey() {
-  try {
-    if (typeof globalThis !== "undefined" && globalThis.Netlify?.env?.get) {
-      const val = globalThis.Netlify.env.get("IMGBB_API_KEY");
-      if (val && String(val).trim()) return String(val).trim();
-    }
-  } catch {
-    // Fallback to process.env below
-  }
-  const envVal = typeof process !== "undefined" ? process.env?.IMGBB_API_KEY : "";
-  return String(envVal || "").trim();
-}
-
-export function isExistingImgbbUrl(rawUrl) {
-  const clean = String(rawUrl || "").trim();
-  return /^https:\/\/i\.ibb\.co(?:\.com)?\/[A-Za-z0-9/_.-]+(?:\?.*)?$/i.test(clean);
-}
-
-async function tryUploadToImgbb({ arrayBuffer, fileName = "pps-photo" }) {
-  const apiKey = getImgbbApiKey();
-  if (!apiKey) {
-    return { ok: false, skipped: true, error: "IMGBB_API_KEY belum dikonfigurasi." };
-  }
-  try {
-    const base64Image = Buffer.from(arrayBuffer).toString("base64");
-    const safeName =
-      String(fileName || "pps-photo")
-        .replace(/\.[^.]+$/, "")
-        .replace(/[^A-Za-z0-9_-]+/g, "-")
-        .slice(0, 64) || "pps-photo";
-
-    const body = new URLSearchParams();
-    body.set("image", base64Image);
-    body.set("name", safeName);
-
-    const resp = await fetch(`${IMGBB_API_URL}?key=${encodeURIComponent(apiKey)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: body.toString(),
-      signal: AbortSignal.timeout(15000),
-    });
-    const data = await resp.json().catch(() => null);
-    const directUrl = data?.data?.url || data?.data?.display_url || "";
-    if (resp.ok && data?.success && /^https?:\/\//i.test(directUrl)) {
-      return { ok: true, url: directUrl, provider: "imgbb" };
-    }
-    const errMsg = data?.error?.message || data?.status_txt || `HTTP ${resp.status}`;
-    return { ok: false, error: `ImgBB menolak unggahan (${errMsg})` };
-  } catch (err) {
-    return { ok: false, error: `ImgBB error (${err?.message || "timeout"})` };
-  }
-}
 
 const MIME_TO_EXT = {
   "image/jpeg": "jpg",
@@ -80,6 +27,19 @@ const EXT_TO_MIME = {
   gif: "image/gif",
   avif: "image/avif",
 };
+
+function getImgbbApiKey() {
+  try {
+    if (typeof globalThis !== "undefined" && globalThis.Netlify?.env?.get) {
+      const val = globalThis.Netlify.env.get("IMGBB_API_KEY");
+      if (val && String(val).trim()) return String(val).trim();
+    }
+  } catch {
+    // Fallback to process.env below
+  }
+  const envVal = typeof process !== "undefined" ? process.env?.IMGBB_API_KEY : "";
+  return String(envVal || "").trim();
+}
 
 function isBlockedHost(hostname) {
   const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
@@ -104,79 +64,50 @@ function isBlockedHost(hostname) {
   return false;
 }
 
-export function extractExistingCatboxFile(rawUrl) {
+export function isExistingImgbbUrl(rawUrl) {
   const clean = String(rawUrl || "").trim();
-  const proxyMatch = clean.match(/^\/cdn-catbox\/([A-Za-z0-9._-]+)$/);
-  if (proxyMatch) return proxyMatch[1];
-
-  const ownDomainProxy = clean.match(/^https?:\/\/[^/]+\/cdn-catbox\/([A-Za-z0-9._-]+)(?:[?#].*)?$/i);
-  if (ownDomainProxy) return ownDomainProxy[1];
-
-  const directMatch = clean.match(/^https?:\/\/files\.catbox\.moe\/([A-Za-z0-9._-]+)(?:[?#].*)?$/i);
-  if (directMatch) return directMatch[1];
-
-  return null;
+  return /^https:\/\/i\.ibb\.co(?:\.com)?\/[A-Za-z0-9/_.-]+(?:\?.*)?$/i.test(clean);
 }
 
-async function tryUploadToCatbox({ arrayBuffer, mimeType, ext, sourceUrl }) {
-  // Note: Do NOT send forged Origin/Referer headers to Catbox api.php (Catbox rejects them as "Invalid uploader").
-  // Attempt 1: fileupload (works for any source including Discord)
+async function tryUploadToImgbb({ arrayBuffer, fileName = "pps-photo" }) {
+  const apiKey = getImgbbApiKey();
+  if (!apiKey) {
+    return { ok: false, error: "IMGBB_API_KEY belum dikonfigurasi di server." };
+  }
   try {
-    const form = new FormData();
-    form.append("reqtype", "fileupload");
-    form.append("fileToUpload", new Blob([arrayBuffer], { type: mimeType }), `pps-photo.${ext}`);
+    const base64Image = Buffer.from(arrayBuffer).toString("base64");
+    const safeName =
+      String(fileName || "pps-photo")
+        .replace(/\.[^.]+$/, "")
+        .replace(/[^A-Za-z0-9_-]+/g, "-")
+        .slice(0, 64) || "pps-photo";
 
-    const resp = await fetch(CATBOX_API_URL, {
+    const body = new URLSearchParams();
+    body.set("image", base64Image);
+    body.set("name", safeName);
+
+    const resp = await fetch(`${IMGBB_API_URL}?key=${encodeURIComponent(apiKey)}`, {
       method: "POST",
-      body: form,
-      signal: AbortSignal.timeout(12000),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      signal: AbortSignal.timeout(18000),
     });
-    const text = (await resp.text().catch(() => "")).trim();
-    const match = text.match(/^https:\/\/files\.catbox\.moe\/([A-Za-z0-9._-]+)$/);
-    if (resp.ok && match) {
-      return { ok: true, fileName: match[1] };
+    const data = await resp.json().catch(() => null);
+    const directUrl = data?.data?.url || data?.data?.display_url || "";
+    if (resp.ok && data?.success && /^https?:\/\//i.test(directUrl)) {
+      return { ok: true, url: directUrl, provider: "imgbb" };
     }
-
-    // Attempt 2: urlupload (sometimes succeeds on AWS Lambda when fileupload hits IP heuristics)
-    if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
-      const urlForm = new FormData();
-      urlForm.append("reqtype", "urlupload");
-      urlForm.append("url", sourceUrl);
-
-      const urlResp = await fetch(CATBOX_API_URL, {
-        method: "POST",
-        body: urlForm,
-        signal: AbortSignal.timeout(10000),
-      });
-      const urlText = (await urlResp.text().catch(() => "")).trim();
-      const urlMatch = urlText.match(/^https:\/\/files\.catbox\.moe\/([A-Za-z0-9._-]+)$/);
-      if (urlResp.ok && urlMatch) {
-        return { ok: true, fileName: urlMatch[1] };
-      }
-      return { ok: false, error: urlText || text || `HTTP ${resp.status}` };
-    }
-
-    return { ok: false, error: text || `HTTP ${resp.status}` };
+    const errMsg = data?.error?.message || data?.status_txt || `HTTP ${resp.status}`;
+    return { ok: false, error: `ImgBB menolak unggahan (${errMsg})` };
   } catch (err) {
-    return { ok: false, error: err?.message || "timeout" };
+    return { ok: false, error: `ImgBB error (${err?.message || "timeout"})` };
   }
 }
 
-export async function importUrlToCatbox(rawUrl) {
+export async function importUrlToImgbb(rawUrl) {
   const cleanUrl = String(rawUrl || "").trim().replace(/^[<("']+|[>)"']+$/g, "");
   if (!cleanUrl) {
     return { ok: false, status: 400, error: "URL gambar wajib diisi." };
-  }
-
-  const existingFile = extractExistingCatboxFile(cleanUrl);
-  if (existingFile) {
-    return {
-      ok: true,
-      url: `/cdn-catbox/${existingFile}`,
-      catboxUrl: `https://files.catbox.moe/${existingFile}`,
-      provider: "catbox",
-      alreadyHosted: true,
-    };
   }
 
   if (isExistingImgbbUrl(cleanUrl)) {
@@ -293,7 +224,7 @@ export async function importUrlToCatbox(rawUrl) {
     return { ok: false, status: 413, error: "Ukuran gambar terlalu besar (maksimal 15 MB)." };
   }
 
-  // 2. Priority 1: Upload permanently to ImgBB (official API, AWS/Netlify friendly, never expires)
+  // 2. Upload permanently to ImgBB
   const imgbbAttempt = await tryUploadToImgbb({
     arrayBuffer,
     fileName: parsed.pathname.split("/").pop() || `pps-photo.${ext}`,
@@ -308,48 +239,31 @@ export async function importUrlToCatbox(rawUrl) {
     };
   }
 
-  // 3. Priority 2: Try uploading permanently to Catbox.moe
-  const catboxAttempt = await tryUploadToCatbox({
-    arrayBuffer,
-    mimeType,
-    ext,
-    sourceUrl: normalizedSourceUrl,
-  });
-
-  if (catboxAttempt.ok && catboxAttempt.fileName) {
-    return {
-      ok: true,
-      url: `/cdn-catbox/${catboxAttempt.fileName}`,
-      catboxUrl: `https://files.catbox.moe/${catboxAttempt.fileName}`,
-      provider: "catbox",
-      alreadyHosted: false,
-    };
-  }
-
-  // 4. Automatic binary fallback if external hosts reject serverless IP
-  // Returns raw downloaded image bytes so client compresses cleanly to permanent HD WebP/JPEG
+  // 3. Automatic binary fallback if ImgBB is temporarily unreachable
   if (arrayBuffer.byteLength <= MAX_FALLBACK_BINARY_BYTES) {
     return {
       ok: true,
       fallbackBinary: true,
       binaryData: arrayBuffer,
       mimeType,
-      catboxError: imgbbAttempt.skipped ? catboxAttempt.error : imgbbAttempt.error || catboxAttempt.error,
+      uploadError: imgbbAttempt.error || "ImgBB unavailable",
     };
   }
 
   return {
     ok: false,
     status: 502,
-    error: `Upload host gagal (${String((!imgbbAttempt.skipped && imgbbAttempt.error) || catboxAttempt.error || "Invalid uploader").slice(0, 120)}) dan gambar melebihi batas fallback 5,5 MB.`,
+    error: `${String(imgbbAttempt.error || "Gagal mengunggah ke ImgBB").slice(0, 120)} dan gambar melebihi batas fallback 5,5 MB.`,
   };
 }
 
-export async function uploadBufferToCatbox({ arrayBuffer, mimeType, fileName = "" }) {
+export async function uploadBufferToImgbb({ arrayBuffer, mimeType, fileName = "" }) {
   const cleanMime = String(mimeType || "").split(";")[0].trim().toLowerCase();
   const extFromName = String(fileName || "").toLowerCase().match(/\.([a-z0-9]{2,5})$/)?.[1] || "";
   const resolvedMime = cleanMime.startsWith("image/") ? cleanMime : EXT_TO_MIME[extFromName] || "";
-  const ext = MIME_TO_EXT[resolvedMime] || (EXT_TO_MIME[extFromName] ? (extFromName === "jpeg" ? "jpg" : extFromName) : "");
+  const ext =
+    MIME_TO_EXT[resolvedMime] ||
+    (EXT_TO_MIME[extFromName] ? (extFromName === "jpeg" ? "jpg" : extFromName) : "");
 
   if (!resolvedMime || !ext) {
     return { ok: false, status: 400, error: "File bukan gambar yang valid." };
@@ -361,7 +275,6 @@ export async function uploadBufferToCatbox({ arrayBuffer, mimeType, fileName = "
     return { ok: false, status: 413, error: "Ukuran file melebihi batas unggahan fungsi (5,5 MB)." };
   }
 
-  // Priority 1: ImgBB permanent HD upload (when IMGBB_API_KEY is configured)
   const imgbbAttempt = await tryUploadToImgbb({
     arrayBuffer,
     fileName: fileName || `pps-photo.${ext}`,
@@ -376,28 +289,10 @@ export async function uploadBufferToCatbox({ arrayBuffer, mimeType, fileName = "
     };
   }
 
-  // Priority 2: Catbox fallback
-  const attempt = await tryUploadToCatbox({
-    arrayBuffer,
-    mimeType: resolvedMime,
-    ext,
-    sourceUrl: "",
-  });
-
-  if (attempt.ok && attempt.fileName) {
-    return {
-      ok: true,
-      url: `/cdn-catbox/${attempt.fileName}`,
-      catboxUrl: `https://files.catbox.moe/${attempt.fileName}`,
-      provider: "catbox",
-      alreadyHosted: false,
-    };
-  }
-
   return {
     ok: false,
     status: 502,
-    error: `Upload host gagal (${String((!imgbbAttempt.skipped && imgbbAttempt.error) || attempt.error || "Invalid uploader").slice(0, 120)}).`,
+    error: String(imgbbAttempt.error || "Gagal mengunggah gambar ke ImgBB.").slice(0, 140),
     canFallback: true,
   };
 }
@@ -435,7 +330,7 @@ export default async (req) => {
       return jsonResponse({ ok: false, error: "File gambar tidak ditemukan." }, 400);
     }
     const arrayBuffer = await file.arrayBuffer();
-    const uploadRes = await uploadBufferToCatbox({
+    const uploadRes = await uploadBufferToImgbb({
       arrayBuffer,
       mimeType: file.type,
       fileName: file.name,
@@ -444,7 +339,7 @@ export default async (req) => {
       return jsonResponse(
         {
           ok: false,
-          error: uploadRes.error || "Gagal mengunggah gambar ke Catbox.",
+          error: uploadRes.error || "Gagal mengunggah gambar ke ImgBB.",
           canFallback: Boolean(uploadRes.canFallback),
         },
         uploadRes.status || 502
@@ -453,8 +348,7 @@ export default async (req) => {
     return jsonResponse({
       ok: true,
       url: uploadRes.url,
-      catboxUrl: uploadRes.catboxUrl || "",
-      provider: uploadRes.provider || "catbox",
+      provider: "imgbb",
       alreadyHosted: false,
     });
   }
@@ -466,7 +360,7 @@ export default async (req) => {
     return jsonResponse({ ok: false, error: "Payload JSON tidak valid." }, 400);
   }
 
-  const result = await importUrlToCatbox(body?.url);
+  const result = await importUrlToImgbb(body?.url);
   if (!result.ok) {
     return jsonResponse(
       { ok: false, error: result.error || "Gagal mengimpor gambar." },
@@ -488,8 +382,7 @@ export default async (req) => {
   return jsonResponse({
     ok: true,
     url: result.url,
-    catboxUrl: result.catboxUrl || "",
-    provider: result.provider || "catbox",
+    provider: "imgbb",
     alreadyHosted: Boolean(result.alreadyHosted),
   });
 };

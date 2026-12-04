@@ -44,11 +44,11 @@ import {
 import { scanKtpImage, getGeminiApiKey, resolveGeminiApiKey, setGeminiApiKey } from "../utils/ktpOcr";
 import {
   isValidPhotoLinkInput,
-  normalizeCatboxProxyUrl,
-  importImageUrlToCatbox,
-  importImageUrlsToCatbox,
-  uploadImageFileToCatbox,
-} from "../utils/catboxUpload";
+  normalizePhotoUrl,
+  importImageUrlToCloud,
+  importImageUrlsToCloud,
+  uploadImageFileToCloud,
+} from "../utils/imageUpload";
 import {
   DEFAULT_DISCORD_WEBHOOK_CONFIG,
   getDiscordWebhookConfig,
@@ -3683,10 +3683,10 @@ export default function AdminModal({
     const { targetType, memberIndex, subIndex } = orgPhotoLinkModal;
     setOrgPhotoLinkModal((prev) => ({ ...prev, isImporting: true }));
 
-    const uploaded = await importImageUrlToCatbox(cleanUrl);
+    const uploaded = await importImageUrlToCloud(cleanUrl);
     if (!uploaded.ok || !uploaded.url) {
       setOrgPhotoLinkModal((prev) => ({ ...prev, isImporting: false }));
-      onShowToast(uploaded.error || "Gagal menyimpan foto ke Catbox.", "error");
+      onShowToast(uploaded.error || "Gagal menyimpan foto ke ImgBB.", "error");
       return;
     }
 
@@ -3694,7 +3694,7 @@ export default function AdminModal({
 
     if (targetType === "member" && memberIndex !== null) {
       handleMemberChange(memberIndex, "photo", permanentUrl);
-      onShowToast("Foto profil pengurus HD berhasil disimpan permanen ke Catbox!", "success");
+      onShowToast("Foto profil pengurus HD berhasil disimpan permanen ke ImgBB!", "success");
     } else if (targetType === "subMember" && memberIndex !== null && subIndex !== null) {
       setFormData((prev) => {
         const newOrg = [...prev.org];
@@ -3713,13 +3713,13 @@ export default function AdminModal({
         }
         return { ...prev, org: newOrg };
       });
-      onShowToast("Foto staf divisi HD berhasil disimpan permanen ke Catbox!", "success");
+      onShowToast("Foto staf divisi HD berhasil disimpan permanen ke ImgBB!", "success");
     } else if (targetType === "addDivision") {
       setAddDivisionModal((prev) => ({
         ...prev,
         photo: permanentUrl,
       }));
-      onShowToast("Foto kepala divisi HD berhasil disimpan permanen ke Catbox!", "success");
+      onShowToast("Foto kepala divisi HD berhasil disimpan permanen ke ImgBB!", "success");
     }
 
     setOrgPhotoLinkModal({
@@ -3811,7 +3811,7 @@ export default function AdminModal({
 
   function parseBulkPhotoUrls(rawText, existingPhotos = []) {
     const existingSet = new Set(
-      (existingPhotos || []).map((u) => normalizeCatboxProxyUrl(u))
+      (existingPhotos || []).map((u) => normalizePhotoUrl(u))
     );
     const seen = new Set();
     const validUrls = [];
@@ -3828,7 +3828,7 @@ export default function AdminModal({
         invalidCount++;
         continue;
       }
-      const normalized = normalizeCatboxProxyUrl(token);
+      const normalized = normalizePhotoUrl(token);
       if (existingSet.has(normalized) || seen.has(normalized)) {
         duplicateCount++;
         continue;
@@ -3932,16 +3932,14 @@ export default function AdminModal({
     setGalleryFileUploadState({ index, done: 0, total: validFiles.length });
     const addedUrls = [];
     let imgbbCount = 0;
-    let catboxCount = 0;
     let fallbackCount = 0;
     let failedCount = 0;
 
     for (let i = 0; i < validFiles.length; i++) {
-      const res = await uploadImageFileToCatbox(validFiles[i]);
+      const res = await uploadImageFileToCloud(validFiles[i]);
       if (res?.ok && res.url) {
         addedUrls.push(res.url);
-        if (res.provider === "imgbb") imgbbCount++;
-        else if (res.usedCatbox) catboxCount++;
+        if (res.usedCloud) imgbbCount++;
         else fallbackCount++;
       } else {
         failedCount++;
@@ -3973,15 +3971,12 @@ export default function AdminModal({
     }
 
     if (addedUrls.length > 0 && failedCount === 0) {
-      const cloudCount = imgbbCount + catboxCount;
       const modeText =
         imgbbCount === addedUrls.length
           ? "ke ImgBB HD"
-          : catboxCount === addedUrls.length
-          ? "ke Catbox HD"
           : fallbackCount === addedUrls.length
           ? "(kompres HD permanen)"
-          : `(${cloudCount} Cloud HD, ${fallbackCount} kompres HD)`;
+          : `(${imgbbCount} ImgBB HD, ${fallbackCount} kompres HD)`;
       onShowToast(`${addedUrls.length} foto berhasil diunggah ${modeText}!`, "success");
     } else if (addedUrls.length > 0 && failedCount > 0) {
       onShowToast(`${addedUrls.length} foto berhasil ditambahkan, ${failedCount} gagal diproses.`, "warning");
@@ -4028,7 +4023,7 @@ export default function AdminModal({
       progress: { done: 0, total: validUrls.length },
     }));
 
-    const importResults = await importImageUrlsToCatbox(validUrls, {
+    const importResults = await importImageUrlsToCloud(validUrls, {
       concurrency: 1,
       onProgress: (done, total) => {
         setBulkPhotoLinkModal((prev) => ({
@@ -4057,7 +4052,7 @@ export default function AdminModal({
           : item.photo
           ? [item.photo]
           : [];
-        const existingSet = new Set(existingPhotos.map((u) => normalizeCatboxProxyUrl(u)));
+        const existingSet = new Set(existingPhotos.map((u) => normalizePhotoUrl(u)));
         const freshUrls = succeededUrls.filter((u) => !existingSet.has(u));
         const merged = [...existingPhotos, ...freshUrls];
         item.photos = merged;
@@ -4078,10 +4073,10 @@ export default function AdminModal({
         isImporting: false,
         progress: null,
       }));
-      const firstError = failedItems[0]?.error || "Link gagal diimpor ke Catbox.";
+      const firstError = failedItems[0]?.error || "Link gagal diimpor ke ImgBB.";
       if (succeededUrls.length > 0) {
         onShowToast(
-          `${succeededUrls.length} foto tersimpan ke Catbox, ${failedItems.length} link gagal (${firstError}).`,
+          `${succeededUrls.length} foto tersimpan ke ImgBB, ${failedItems.length} link gagal (${firstError}).`,
           "warning"
         );
       } else {
@@ -6445,7 +6440,7 @@ export default function AdminModal({
                                           Foto Dokumentasi ({photos.length} Foto)
                                         </label>
                                         <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                          Foto pertama otomatis jadi sampul. Unggah file otomatis disimpan ke Cloud HD permanen (ImgBB/Catbox, fallback kompres &le; 2 MB), atau tempel banyak Link HD sekaligus.
+                                          Foto pertama otomatis jadi sampul. Unggah file otomatis disimpan permanen ke ImgBB HD, atau tempel banyak Link HD sekaligus.
                                         </span>
                                       </div>
                                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -12469,7 +12464,7 @@ export default function AdminModal({
                   </div>
                   <div className="min-w-0">
                     <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
-                      Tambah Link Foto HD (Auto-Simpan Catbox)
+                      Tambah Link Foto HD (Auto-Simpan ImgBB)
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
                       Album: {targetTitle}
@@ -12496,7 +12491,7 @@ export default function AdminModal({
                     Tempel 1 atau Banyak URL Gambar (Discord, Imgur, PostImages, dll)
                   </label>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                    Pisahkan dengan baris baru (Enter), spasi, atau koma. Semua link otomatis disimpan permanen ke Catbox HD agar tidak kadaluarsa setelah 24 jam.
+                    Pisahkan dengan baris baru (Enter), spasi, atau koma. Semua link otomatis disimpan permanen ke ImgBB HD agar tidak kadaluarsa setelah 24 jam.
                   </p>
                   <textarea
                     rows={6}
@@ -12510,7 +12505,7 @@ export default function AdminModal({
                       }))
                     }
                     placeholder={
-                      "https://cdn.discordapp.com/attachments/.../foto1.png\nhttps://i.imgur.com/contoh2.jpg\nhttps://files.catbox.moe/contoh3.webp"
+                      "https://cdn.discordapp.com/attachments/.../foto1.png\nhttps://i.imgur.com/contoh2.jpg\nhttps://i.ibb.co/contoh3/foto.webp"
                     }
                     className="input-field w-full p-3 text-xs font-mono bg-slate-50 dark:bg-[#14161F] text-slate-900 dark:text-slate-100 border border-black/20 dark:border-white/15 rounded-xl leading-relaxed resize-y disabled:opacity-60"
                   />
@@ -12597,8 +12592,8 @@ export default function AdminModal({
                         <Loader2 size={14} className="animate-spin text-[#DC2626]" />
                         <span>
                           {bulkPhotoLinkModal.progress
-                            ? `Menyimpan ke Catbox (${bulkPhotoLinkModal.progress.done}/${bulkPhotoLinkModal.progress.total})...`
-                            : "Menyimpan ke Catbox..."}
+                            ? `Menyimpan ke ImgBB (${bulkPhotoLinkModal.progress.done}/${bulkPhotoLinkModal.progress.total})...`
+                            : "Menyimpan ke ImgBB..."}
                         </span>
                       </>
                     ) : (
@@ -12606,8 +12601,8 @@ export default function AdminModal({
                         <Plus size={14} className="text-[#DC2626]" />
                         <span>
                           {parsedPreview.validUrls.length > 0
-                            ? `Simpan ${parsedPreview.validUrls.length} Foto ke Catbox`
-                            : "Simpan Foto ke Catbox"}
+                            ? `Simpan ${parsedPreview.validUrls.length} Foto ke ImgBB`
+                            : "Simpan Foto ke ImgBB"}
                         </span>
                       </>
                     )}
@@ -12621,7 +12616,7 @@ export default function AdminModal({
 
       {/* Modal Dialog: Pasang Foto Profil Pengurus / Staf via Link HD */}
       {orgPhotoLinkModal.isOpen && (() => {
-        const cleanUrlPreview = normalizeCatboxProxyUrl(orgPhotoLinkModal.urlInput);
+        const cleanUrlPreview = normalizePhotoUrl(orgPhotoLinkModal.urlInput);
         const isValidUrlPreview = isValidPhotoLinkInput(cleanUrlPreview);
 
         return (
@@ -12668,7 +12663,7 @@ export default function AdminModal({
                   </div>
                   <div className="min-w-0">
                     <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
-                      Foto Profil via Link HD (Auto-Catbox)
+                      Foto Profil via Link HD (Auto-ImgBB)
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
                       {orgPhotoLinkModal.targetLabel || "Pengurus & Divisi"}
@@ -12702,7 +12697,7 @@ export default function AdminModal({
                     Tempel URL Foto (Discord, Imgur, PostImages, dll)
                   </label>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                    Foto otomatis disimpan permanen ke Catbox HD agar tidak kadaluarsa setelah 24 jam dan tetap ringan di database.
+                    Foto otomatis disimpan permanen ke ImgBB HD agar tidak kadaluarsa setelah 24 jam dan tetap ringan di database.
                   </p>
                   <input
                     type="text"
@@ -12735,7 +12730,7 @@ export default function AdminModal({
                         <div className="min-w-0">
                           <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
                             <CheckCircle2 size={13} />
-                            <span>Link valid siap disimpan ke Catbox</span>
+                            <span>Link valid siap disimpan ke ImgBB</span>
                           </span>
                           <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 break-all line-clamp-2">
                             {cleanUrlPreview}
@@ -12778,7 +12773,7 @@ export default function AdminModal({
                     {orgPhotoLinkModal.isImporting ? (
                       <>
                         <Loader2 size={14} className="animate-spin text-[#DC2626]" />
-                        <span>Menyimpan ke Catbox...</span>
+                        <span>Menyimpan ke ImgBB...</span>
                       </>
                     ) : (
                       <>

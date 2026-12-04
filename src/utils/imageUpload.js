@@ -1,33 +1,13 @@
 // ==========================================================================
-// CLIENT HELPER: AUTO-IMPORT EXTERNAL PHOTO URLS -> CATBOX (/cdn-catbox/)
-// Automatically falls back to crisp HD WebP/JPEG compression when Catbox
-// rejects serverless IPs ("Invalid uploader"), so bulk paste always succeeds.
+// CLIENT HELPER: PERMANENT HD IMAGE UPLOAD & URL IMPORT -> IMGBB
+// Automatically falls back to crisp HD WebP compression (stored per-photo in
+// Firestore) if ImgBB is temporarily unavailable.
 // ==========================================================================
 
-const CATBOX_IMPORT_ENDPOINT = "/.netlify/functions/import-to-catbox";
+const IMAGE_UPLOAD_ENDPOINT = "/.netlify/functions/upload-image";
 
-export function normalizeCatboxProxyUrl(rawUrl) {
-  const clean = String(rawUrl || "").trim().replace(/^[<("']+|[>)"']+$/g, "");
-  if (!clean) return "";
-
-  const proxyMatch = clean.match(/^\/cdn-catbox\/([A-Za-z0-9._-]+)$/);
-  if (proxyMatch) return `/cdn-catbox/${proxyMatch[1]}`;
-
-  const ownDomainProxy = clean.match(
-    /^https?:\/\/[^/]+\/cdn-catbox\/([A-Za-z0-9._-]+)(?:[?#].*)?$/i
-  );
-  if (ownDomainProxy) return `/cdn-catbox/${ownDomainProxy[1]}`;
-
-  const directMatch = clean.match(
-    /^https?:\/\/files\.catbox\.moe\/([A-Za-z0-9._-]+)(?:[?#].*)?$/i
-  );
-  if (directMatch) return `/cdn-catbox/${directMatch[1]}`;
-
-  return clean;
-}
-
-export function isCatboxProxyUrl(url) {
-  return /^\/cdn-catbox\/[A-Za-z0-9._-]+$/.test(String(url || "").trim());
+export function normalizePhotoUrl(rawUrl) {
+  return String(rawUrl || "").trim().replace(/^[<("']+|[>)"']+$/g, "");
 }
 
 export function isImgbbUrl(url) {
@@ -37,8 +17,8 @@ export function isImgbbUrl(url) {
 }
 
 export function isValidPhotoLinkInput(url) {
-  const clean = String(url || "").trim().replace(/^[<("']+|[>)"']+$/g, "");
-  return isCatboxProxyUrl(clean) || /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(clean);
+  const clean = normalizePhotoUrl(url);
+  return /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(clean);
 }
 
 function compressBlobToPermanentHdDataUrl(
@@ -82,7 +62,6 @@ function compressBlobToPermanentHdDataUrl(
           return out;
         };
 
-        // Prefer crisp HD WebP; step down cleanly if a very detailed poster exceeds safe Firestore blob cap
         const attempts = [
           [maxDimension, quality],
           [maxDimension, Math.max(0.62, quality - 0.12)],
@@ -109,25 +88,25 @@ function compressBlobToPermanentHdDataUrl(
   });
 }
 
-export async function importImageUrlToCatbox(rawUrl) {
-  const normalized = normalizeCatboxProxyUrl(rawUrl);
+export async function importImageUrlToCloud(rawUrl) {
+  const normalized = normalizePhotoUrl(rawUrl);
   if (!normalized) {
     return { ok: false, originalUrl: rawUrl, error: "URL gambar kosong." };
   }
 
-  // Already hosted permanently on Catbox or ImgBB -> keep directly
-  if (isCatboxProxyUrl(normalized) || isImgbbUrl(normalized)) {
+  // Already permanently hosted on ImgBB -> keep directly
+  if (isImgbbUrl(normalized)) {
     return {
       ok: true,
       url: normalized,
       originalUrl: rawUrl,
-      provider: isImgbbUrl(normalized) ? "imgbb" : "catbox",
+      provider: "imgbb",
       alreadyHosted: true,
     };
   }
 
   try {
-    const resp = await fetch(CATBOX_IMPORT_ENDPOINT, {
+    const resp = await fetch(IMAGE_UPLOAD_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: normalized }),
@@ -135,7 +114,7 @@ export async function importImageUrlToCatbox(rawUrl) {
 
     const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
 
-    // Automatic permanent HD fallback when Catbox rejects serverless IP ("Invalid uploader")
+    // Automatic permanent HD fallback if ImgBB is temporarily unavailable
     if (resp.ok && contentType.startsWith("image/")) {
       const blob = await resp.blob();
       const permanentDataUrl = await compressBlobToPermanentHdDataUrl(blob, 1080, 0.78);
@@ -158,8 +137,7 @@ export async function importImageUrlToCatbox(rawUrl) {
     return {
       ok: true,
       url: data.url,
-      catboxUrl: data.catboxUrl || "",
-      provider: data.provider || "catbox",
+      provider: data.provider || "imgbb",
       originalUrl: rawUrl,
       alreadyHosted: Boolean(data.alreadyHosted),
     };
@@ -172,7 +150,7 @@ export async function importImageUrlToCatbox(rawUrl) {
   }
 }
 
-export async function importImageUrlsToCatbox(urls, { concurrency = 1, onProgress } = {}) {
+export async function importImageUrlsToCloud(urls, { concurrency = 1, onProgress } = {}) {
   const list = Array.isArray(urls) ? urls : [];
   const results = new Array(list.length);
   let nextIndex = 0;
@@ -181,14 +159,13 @@ export async function importImageUrlsToCatbox(urls, { concurrency = 1, onProgres
   async function worker() {
     while (nextIndex < list.length) {
       const idx = nextIndex++;
-      results[idx] = await importImageUrlToCatbox(list[idx]);
+      results[idx] = await importImageUrlToCloud(list[idx]);
       completed++;
       if (typeof onProgress === "function") {
         onProgress(completed, list.length);
       }
-      // Small spacing between sequential imports to avoid triggering upstream rate limits
       if (nextIndex < list.length && concurrency === 1) {
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 200));
       }
     }
   }
@@ -246,11 +223,11 @@ function compressFileToUploadBlob(file, maxDimension = 1920, quality = 0.86) {
 }
 
 /**
- * Upload a local File directly to Catbox (/cdn-catbox/<filename>).
+ * Upload a local File directly to ImgBB HD.
  * Files > 4.5 MB are lightly resized to Full HD WebP so they fit within Netlify's 6 MB payload limit.
- * If Catbox rejects the serverless IP ("Invalid uploader"), automatically falls back to permanent HD WebP dataUrl.
+ * Falls back cleanly to permanent HD WebP dataUrl (stored per-photo in Firestore) if ImgBB is unavailable.
  */
-export async function uploadImageFileToCatbox(file) {
+export async function uploadImageFileToCloud(file) {
   if (!file) {
     return { ok: false, error: "File gambar tidak ditemukan." };
   }
@@ -258,7 +235,6 @@ export async function uploadImageFileToCatbox(file) {
   let uploadBlob = file;
   let uploadName = file.name || "photo.webp";
 
-  // Keep payload cleanly under Netlify's 6 MB function request body limit
   if (file.size > 4.5 * 1024 * 1024) {
     try {
       uploadBlob = await compressFileToUploadBlob(file, 1920, 0.86);
@@ -272,7 +248,7 @@ export async function uploadImageFileToCatbox(file) {
     const form = new FormData();
     form.append("file", uploadBlob, uploadName);
 
-    const resp = await fetch(CATBOX_IMPORT_ENDPOINT, {
+    const resp = await fetch(IMAGE_UPLOAD_ENDPOINT, {
       method: "POST",
       body: form,
     });
@@ -281,16 +257,14 @@ export async function uploadImageFileToCatbox(file) {
       return {
         ok: true,
         url: data.url,
-        catboxUrl: data.catboxUrl || "",
-        provider: data.provider || "catbox",
-        usedCatbox: true,
+        provider: data.provider || "imgbb",
+        usedCloud: true,
       };
     }
   } catch {
     // Fallback cleanly below
   }
 
-  // Automatic permanent HD fallback (<= 2 MB) if Catbox is unavailable or blocks serverless IP
   try {
     const fallbackDataUrl = await compressBlobToPermanentHdDataUrl(file, 1080, 0.78);
     return {
