@@ -6,12 +6,29 @@
 import { loadCloudOcrConfig, saveCloudOcrConfig } from "../services/firebase.js";
 
 const DEFAULT_MODELS = [
-  "gemini-3-flash-preview",
-  "gemini-3.8-flash",
-  "gemini-flash-latest",
   "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3-flash-preview",
   "gemini-flash-lite-latest",
+  "gemini-flash-latest",
 ];
+
+const FAST_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-flash-lite-latest",
+  "gemini-3-flash-preview",
+];
+
+function supportsMinimalThinking(model) {
+  return (
+    model === "gemini-3.5-flash-lite" ||
+    model === "gemini-3.5-flash" ||
+    model === "gemini-3-flash-preview" ||
+    model === "gemini-flash-lite-latest" ||
+    model.startsWith("gemini-3.1-flash-lite")
+  );
+}
 
 /**
  * Calls Gemini generateContent with timeout and 1 automatic retry on transient 503/429 errors
@@ -124,9 +141,64 @@ export async function setGeminiApiKey(key, options = { syncCloud: false }) {
 }
 
 /**
+ * Downscales large raw Blob/File screenshots in-browser before sending to Gemini Vision.
+ * Cuts 2-5 MB PNG uploads down to ~50-90 KB JPEG (1000px max) while keeping KTP text razor-sharp.
+ */
+async function shrinkBlobForVisionOcr(blob, maxDimension = 1000, quality = 0.84) {
+  if (
+    typeof window === "undefined" ||
+    typeof document === "undefined" ||
+    typeof Image === "undefined" ||
+    !blob ||
+    blob.size <= 160 * 1024
+  ) {
+    return null;
+  }
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+        if (width > maxDimension || height > maxDimension) {
+          if (width >= height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext("2d");
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+        resolve(m ? { mimeType: m[1], data: m[2] } : null);
+      } catch {
+        resolve(null);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
+}
+
+/**
  * Converts File, Blob, Data URL, or Remote URL to raw base64 string + mimeType
  */
-async function imageToBase64Payload(imageFileOrUrl) {
+async function imageToBase64Payload(imageFileOrUrl, { maxDimension = 1280 } = {}) {
   if (typeof imageFileOrUrl === "string") {
     if (imageFileOrUrl.startsWith("data:")) {
       const match = imageFileOrUrl.match(/^data:([^;]+);base64,(.+)$/);
@@ -137,6 +209,8 @@ async function imageToBase64Payload(imageFileOrUrl) {
     try {
       const resp = await fetch(imageFileOrUrl);
       const blob = await resp.blob();
+      const shrunk = await shrinkBlobForVisionOcr(blob, maxDimension);
+      if (shrunk) return shrunk;
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onloadend = () => {
@@ -154,6 +228,8 @@ async function imageToBase64Payload(imageFileOrUrl) {
   }
 
   if (imageFileOrUrl instanceof Blob || (typeof File !== "undefined" && imageFileOrUrl instanceof File)) {
+    const shrunk = await shrinkBlobForVisionOcr(imageFileOrUrl, maxDimension);
+    if (shrunk) return shrunk;
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onloadend = () => {
@@ -179,16 +255,30 @@ export async function scanKtpWithGemini(imageFileOrUrl, customKey = null, option
     return { success: false, error: "NO_API_KEY", message: "Gemini API key tidak ditemukan." };
   }
 
+  const isFast = Boolean(options?.fast);
+  const isMinimal = Boolean(options?.minimal);
+
   let payload;
   try {
-    payload = await imageToBase64Payload(imageFileOrUrl);
+    payload = await imageToBase64Payload(imageFileOrUrl, {
+      maxDimension: isFast ? 960 : 1280,
+    });
   } catch (err) {
     return { success: false, error: "IMAGE_CONVERT_FAILED", message: err.message };
   }
 
-  const isMinimal = Boolean(options?.minimal);
-
-  const prompt = isMinimal
+  const prompt = isFast
+    ? `OCR KTP IC GTA V / FiveM (Los Santos / San Andreas Identity Card).
+Jika gambar BUKAN KTP IC yang memiliki teks terbaca, WAJIB kembalikan {"isValidKtp":false,"firstName":"","lastName":"","fullName":"","citizenId":"","sex":""}. Dilarang mengarang data.
+Jika KTP IC valid, baca nilai sejajar di sebelah kanan label:
+- LAST NAME -> lastName
+- FIRST NAME -> firstName
+- fullName = firstName + " " + lastName (persis ejaan gambar, tanpa label)
+- CITIZEN ID -> citizenId (kode 6-10 karakter huruf kapital & angka; bedakan cermat 0 vs O, 1 vs I/L, 5 vs S, 8 vs B, 9 vs g; abaikan tanda tangan kursif)
+- SEX -> "Male" atau "Female" (atau "" jika tidak terlihat)
+Kembalikan JSON murni saja:
+{"isValidKtp":true,"firstName":"","lastName":"","fullName":"","citizenId":"","sex":""}`
+    : isMinimal
     ? `Anda adalah mesin OCR Vision AI berpresisi tinggi untuk membaca KTP IC game GTA V / FiveM Roleplay (Los Santos Identity / San Andreas Identity Card).
 FOKUS HANYA PADA 3 DATA PENTING: FIRST NAME, LAST NAME, dan CITIZEN ID (abaikan DOB, SEX, NATIONALITY, tanda tangan, dan watermark peta).
 
@@ -264,9 +354,24 @@ Tuliskan analisis singkat pada field "reasoning", lalu isi JSON murni:
 }`;
 
   let lastError = null;
+  const modelsToTry = isFast ? FAST_MODELS : DEFAULT_MODELS;
 
-  for (const model of DEFAULT_MODELS) {
+  for (const model of modelsToTry) {
     try {
+      const generationConfig = {
+        response_mime_type: "application/json",
+        temperature: 0.0,
+        top_p: 0.1,
+      };
+      if (isFast) {
+        generationConfig.maxOutputTokens = 160;
+      }
+      if (supportsMinimalThinking(model)) {
+        generationConfig.thinkingConfig = {
+          thinkingLevel: isFast ? "minimal" : "low",
+        };
+      }
+
       const requestBody = {
         contents: [
           {
@@ -281,16 +386,12 @@ Tuliskan analisis singkat pada field "reasoning", lalu isi JSON murni:
             ],
           },
         ],
-        generationConfig: {
-          response_mime_type: "application/json",
-          temperature: 0.0,
-          top_p: 0.1,
-        },
+        generationConfig,
       };
 
       const data = await callGeminiGenerateContent(model, apiKey, requestBody, {
-        maxRetries: model === "gemini-3-flash-preview" ? 1 : 0,
-        timeoutMs: 16000,
+        maxRetries: 0,
+        timeoutMs: isFast ? 6000 : 9000,
       });
 
       if (data?.error) {

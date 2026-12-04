@@ -866,6 +866,7 @@ function mergeKtpResults(spatial, textParsed) {
 export async function scanKtpImage(imageFileOrUrl, onProgress, options = {}) {
   // 1. Try Gemini Vision AI first (resolves key from localStorage, env, or Cloud Firestore)
   try {
+    if (typeof onProgress === "function") onProgress(35);
     const geminiRes = await scanKtpWithGemini(imageFileOrUrl, null, options);
     if (geminiRes && geminiRes.notKtp) {
       if (typeof onProgress === "function") onProgress(100);

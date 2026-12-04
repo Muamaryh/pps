@@ -177,8 +177,10 @@ export default function BansosModal({
   const [copiedCode, setCopiedCode] = useState(false);
 
   const fileInputRef = useRef(null);
+  const scanRequestIdRef = useRef(0);
 
   function resetClaimForm() {
+    scanRequestIdRef.current += 1;
     setScreenshotPreview("");
     setIsScanningOcr(false);
     setScanProgress(0);
@@ -216,7 +218,28 @@ export default function BansosModal({
     }
   }
 
-  // Handle KTP Upload + Auto-Scan OCR (Identical pattern to MemberRegistrationModal)
+  // Allow Ctrl+V paste of KTP IC image directly from clipboard (Snipping Tool / Discord Copy Image)
+  useEffect(() => {
+    if (!isOpen || activeTab !== "form" || isBansosClosed) return;
+    function handlePaste(e) {
+      const items = Array.from(e.clipboardData?.items || []);
+      const imageItem = items.find(
+        (it) => it.kind === "file" && String(it.type || "").startsWith("image/")
+      );
+      if (!imageItem) return;
+      const pastedFile = imageItem.getAsFile();
+      if (!pastedFile) return;
+      e.preventDefault();
+      if (issuedClaim) {
+        resetClaimForm();
+      }
+      handleKtpUploadWithOcr(pastedFile);
+    }
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [isOpen, activeTab, isBansosClosed, issuedClaim]);
+
+  // Handle KTP Upload + Fast Auto-Scan OCR (Nama, Citizen ID, Sex)
   function handleKtpUploadWithOcr(file) {
     if (!file) return;
 
@@ -261,15 +284,34 @@ export default function BansosModal({
     };
     reader.readAsDataURL(file);
 
-    // 2. Run OCR scan on original raw file for 100% recognition accuracy
+    // 2. Run fast Gemini Vision OCR (minimal thinking + resized image -> ~1-2 detik)
+    const requestId = ++scanRequestIdRef.current;
     setIsScanningOcr(true);
-    setScanProgress(0);
+    setScanProgress(15);
 
-    scanKtpImage(file, (prog) => {
-      setScanProgress(prog);
-    })
+    scanKtpImage(
+      file,
+      (prog) => {
+        if (scanRequestIdRef.current === requestId) {
+          setScanProgress(prog);
+        }
+      },
+      { fast: true }
+    )
       .then((scanResult) => {
+        if (scanRequestIdRef.current !== requestId) return;
         setIsScanningOcr(false);
+        if (scanResult && scanResult.notKtp) {
+          setOcrSuccess(false);
+          setErrorMessage(
+            scanResult.message ||
+              "Gambar tidak terdeteksi sebagai KTP IC FiveM. Pastikan mengunggah screenshot KTP IC yang jelas."
+          );
+          if (typeof onShowToast === "function") {
+            onShowToast("Gambar tidak terdeteksi sebagai KTP IC.", "warning");
+          }
+          return;
+        }
         if (scanResult && scanResult.success) {
           const fields = scanResult.fields || scanResult.parsed || {};
           const { firstName, lastName, citizenId: detectedCid, fullName: detectedFullName, sex: detectedSex } = fields;
@@ -332,6 +374,7 @@ export default function BansosModal({
         }
       })
       .catch((err) => {
+        if (scanRequestIdRef.current !== requestId) return;
         console.error("Gagal OCR KTP Bansos:", err);
         setIsScanningOcr(false);
         setOcrSuccess(false);
@@ -745,8 +788,11 @@ export default function BansosModal({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  scanRequestIdRef.current += 1;
+                                  setIsScanningOcr(false);
                                   setScreenshotPreview("");
                                   setOcrSuccess(null);
+                                  if (fileInputRef.current) fileInputRef.current.value = "";
                                 }}
                                 className="text-[11px] font-bold text-red-600 hover:underline cursor-pointer"
                               >
@@ -760,13 +806,12 @@ export default function BansosModal({
                                 Unggah Foto KTP IC
                               </span>
                               <span className="text-[10px] text-slate-500">
-                                Format JPG/PNG • Otomatis Deteksi Teks KTP
+                                Format JPG/PNG • Bisa langsung tempel dengan Ctrl+V
                               </span>
                               <input
                                 ref={fileInputRef}
                                 type="file"
                                 accept="image/*"
-                                required
                                 onChange={(e) => handleKtpUploadWithOcr(e.target.files[0])}
                                 className="hidden"
                               />
