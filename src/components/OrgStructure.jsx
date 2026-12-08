@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from "react";
 import { Users, ZoomIn, Search, Crown, Shield, Zap, Briefcase, Compass, User } from "lucide-react";
+import { toDisplayPhotoUrl, handlePhotoImgError } from "../utils/imageUpload";
 
 export default function OrgStructure({ org = [], onOpenLightbox }) {
   const [filterLevel, setFilterLevel] = useState("all");
@@ -190,8 +191,9 @@ export default function OrgStructure({ org = [], onOpenLightbox }) {
                         {member.photo ? (
                           <>
                             <img
-                              src={member.photo}
+                              src={toDisplayPhotoUrl(member.photo)}
                               alt={member.name}
+                              onError={(e) => handlePhotoImgError(e, member.photo)}
                               className="w-full h-full object-cover object-top group-hover:scale-103 transition-transform duration-200"
                             />
                             <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-[#DC2626] text-white border border-red-500/70 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 font-heading font-black text-[10px]">

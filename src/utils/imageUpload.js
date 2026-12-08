@@ -7,13 +7,69 @@
 const IMAGE_UPLOAD_ENDPOINT = "/.netlify/functions/upload-image";
 
 export function normalizePhotoUrl(rawUrl) {
-  return String(rawUrl || "").trim().replace(/^[<("']+|[>)"']+$/g, "");
+  const clean = String(rawUrl || "").trim().replace(/^[<("']+|[>)"']+$/g, "");
+  if (!clean) return "";
+
+  const proxiedRel = clean.match(/^\/cdn-ibb\/([A-Za-z0-9/._-]+)(?:\?.*)?$/i);
+  if (proxiedRel) return `https://i.ibb.co/${proxiedRel[1]}`;
+
+  const proxiedAbs = clean.match(/^https?:\/\/[^/]+\/cdn-ibb\/([A-Za-z0-9/._-]+)(?:\?.*)?$/i);
+  if (proxiedAbs) return `https://i.ibb.co/${proxiedAbs[1]}`;
+
+  return clean;
 }
 
 export function isImgbbUrl(url) {
-  return /^https:\/\/i\.ibb\.co(?:\.com)?\/[A-Za-z0-9/_.-]+(?:\?.*)?$/i.test(
+  return /^https?:\/\/i\.ibb\.co(?:\.com)?\/[A-Za-z0-9/_.-]+(?:\?.*)?$/i.test(
     String(url || "").trim()
   );
+}
+
+/**
+ * Rewrite ImgBB URLs to our same-origin `/cdn-ibb/` proxy path when rendered in the browser.
+ * Bypasses ISP DNS/TrustPositif blocks and adblocker rules while keeping canonical URLs in Firestore.
+ */
+export function toDisplayPhotoUrl(rawUrl) {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return "";
+  if (clean.startsWith("/cdn-ibb/")) return clean;
+  const match = clean.match(/^https?:\/\/i\.ibb\.co\/(.+)$/i);
+  if (match) return `/cdn-ibb/${match[1]}`;
+  return clean;
+}
+
+/**
+ * Resolves direct fallback URL for an ImgBB asset if `/cdn-ibb/` proxy ever fails
+ * (e.g. local `vite preview` without Netlify edge redirects).
+ */
+export function getDirectFallbackPhotoUrl(rawUrl) {
+  const normalized = normalizePhotoUrl(rawUrl);
+  return isImgbbUrl(normalized) ? normalized : "";
+}
+
+/**
+ * Handles `<img>` load errors cleanly: retries once via direct `i.ibb.co` with no-referrer
+ * if first-party proxy `/cdn-ibb/` failed, otherwise invokes `onPermanentError`.
+ */
+export function handlePhotoImgError(event, rawUrl, onPermanentError) {
+  const img = event?.currentTarget;
+  if (img) {
+    const directUrl = getDirectFallbackPhotoUrl(rawUrl);
+    const currentSrc = img.getAttribute("src") || "";
+    if (
+      directUrl &&
+      currentSrc.startsWith("/cdn-ibb/") &&
+      img.dataset.ibbFallbackTried !== "1"
+    ) {
+      img.dataset.ibbFallbackTried = "1";
+      img.referrerPolicy = "no-referrer";
+      img.src = directUrl;
+      return;
+    }
+  }
+  if (typeof onPermanentError === "function") {
+    onPermanentError();
+  }
 }
 
 export function isValidPhotoLinkInput(url) {
@@ -224,7 +280,8 @@ function compressFileToUploadBlob(file, maxDimension = 1920, quality = 0.86) {
 
 /**
  * Upload a local File directly to ImgBB HD.
- * Files > 4.5 MB are lightly resized to Full HD WebP so they fit within Netlify's 6 MB payload limit.
+ * Non-GIF files > 800 KB are converted smoothly to crisp Full HD WebP (~150-350 KB instead of 3+ MB PNG)
+ * so both upload and visitor loading stay fast on all networks.
  * Falls back cleanly to permanent HD WebP dataUrl (stored per-photo in Firestore) if ImgBB is unavailable.
  */
 export async function uploadImageFileToCloud(file) {
@@ -234,10 +291,11 @@ export async function uploadImageFileToCloud(file) {
 
   let uploadBlob = file;
   let uploadName = file.name || "photo.webp";
+  const isGif = String(file.type || "").toLowerCase() === "image/gif";
 
-  if (file.size > 4.5 * 1024 * 1024) {
+  if (!isGif && file.size > 800 * 1024) {
     try {
-      uploadBlob = await compressFileToUploadBlob(file, 1920, 0.86);
+      uploadBlob = await compressFileToUploadBlob(file, 1920, 0.88);
       uploadName = `${(file.name || "photo").replace(/\.[^.]+$/, "")}.webp`;
     } catch {
       // Fall through to local fallback below if compression fails

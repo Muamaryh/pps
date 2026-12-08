@@ -45,6 +45,8 @@ import { scanKtpImage, getGeminiApiKey, resolveGeminiApiKey, setGeminiApiKey } f
 import {
   isValidPhotoLinkInput,
   normalizePhotoUrl,
+  toDisplayPhotoUrl,
+  handlePhotoImgError,
   importImageUrlToCloud,
   importImageUrlsToCloud,
   uploadImageFileToCloud,
@@ -5998,8 +6000,9 @@ export default function AdminModal({
                             {member.photo && (
                               <div className="relative group w-9 h-9 rounded-lg overflow-hidden border border-black/20 dark:border-white/20 shrink-0 bg-slate-200 dark:bg-[#20232E]">
                                 <img
-                                  src={member.photo}
+                                  src={toDisplayPhotoUrl(member.photo)}
                                   alt="Pratinjau"
+                                  onError={(e) => handlePhotoImgError(e, member.photo)}
                                   className="w-full h-full object-cover object-top"
                                 />
                               </div>
@@ -6096,8 +6099,9 @@ export default function AdminModal({
                                   <div className="w-9 h-9 rounded border border-black dark:border-white/20 overflow-hidden bg-slate-200 dark:bg-[#20232E] shrink-0 flex items-center justify-center">
                                     {sub.photo ? (
                                       <img
-                                        src={sub.photo}
+                                        src={toDisplayPhotoUrl(sub.photo)}
                                         alt={sub.name}
+                                        onError={(e) => handlePhotoImgError(e, sub.photo)}
                                         className="w-full h-full object-cover"
                                       />
                                     ) : (
@@ -6295,9 +6299,10 @@ export default function AdminModal({
                                   <div className="w-11 h-11 rounded-lg overflow-hidden border border-black/15 dark:border-white/15 bg-slate-100 dark:bg-[#1B1E29] shrink-0 flex items-center justify-center">
                                     {coverPhoto ? (
                                       <img
-                                        src={coverPhoto}
+                                        src={toDisplayPhotoUrl(coverPhoto)}
                                         alt=""
                                         loading="lazy"
+                                        onError={(e) => handlePhotoImgError(e, coverPhoto)}
                                         className="w-full h-full object-cover"
                                       />
                                     ) : (
@@ -6501,7 +6506,13 @@ export default function AdminModal({
                                             key={pIdx}
                                             className="relative group w-16 h-14 rounded-md overflow-hidden border border-black/15 dark:border-white/15 shrink-0 bg-black"
                                           >
-                                            <img src={p} alt="" loading="lazy" className="w-full h-full object-cover" />
+                                            <img
+                                              src={toDisplayPhotoUrl(p)}
+                                              alt=""
+                                              loading="lazy"
+                                              onError={(e) => handlePhotoImgError(e, p)}
+                                              className="w-full h-full object-cover"
+                                            />
                                             <button
                                               type="button"
                                               onClick={() => handleRemoveGalleryPhoto(idx, pIdx)}
@@ -12554,9 +12565,10 @@ export default function AdminModal({
                           title={url}
                         >
                           <img
-                            src={url}
+                            src={toDisplayPhotoUrl(url)}
                             alt={`Pratinjau ${uIdx + 1}`}
                             loading="lazy"
+                            onError={(e) => handlePhotoImgError(e, url)}
                             className="w-full h-full object-cover"
                           />
                         </div>
@@ -12722,8 +12734,9 @@ export default function AdminModal({
                       <>
                         <div className="w-16 h-16 rounded-xl overflow-hidden border border-black/20 dark:border-white/20 bg-black shrink-0">
                           <img
-                            src={cleanUrlPreview}
+                            src={toDisplayPhotoUrl(cleanUrlPreview)}
                             alt="Pratinjau Foto Profil"
+                            onError={(e) => handlePhotoImgError(e, cleanUrlPreview)}
                             className="w-full h-full object-cover object-top"
                           />
                         </div>

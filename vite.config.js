@@ -48,6 +48,13 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), localImageUploadDevPlugin()],
     server: {
       port: 5174,
+      proxy: {
+        "/cdn-ibb": {
+          target: "https://i.ibb.co",
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/cdn-ibb/, ""),
+        },
+      },
     },
   build: {
     target: "es2020",

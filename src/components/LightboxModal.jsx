@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { X, Calendar, MapPin, ChevronLeft, ChevronRight, Image as ImageIcon } from "lucide-react";
+import { toDisplayPhotoUrl, handlePhotoImgError } from "../utils/imageUpload";
 
 export default function LightboxModal({
   isOpen,
@@ -14,10 +15,12 @@ export default function LightboxModal({
 }) {
   const allPhotos = Array.isArray(photos) && photos.length > 0 ? photos : photo ? [photo] : [];
   const [currentIndex, setCurrentIndex] = useState(initialIndex || 0);
+  const [failedIndices, setFailedIndices] = useState({});
 
   // Sync index when modal opens or initialIndex changes
   useEffect(() => {
     setCurrentIndex(Math.min(initialIndex || 0, Math.max(0, allPhotos.length - 1)));
+    setFailedIndices({});
   }, [initialIndex, photos, photo, isOpen]);
 
   // Touch swipe support for mobile
@@ -114,12 +117,29 @@ export default function LightboxModal({
         >
           {/* Active Image Frame */}
           <div className="relative inline-block overflow-hidden rounded-2xl border border-white/20 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.85)] bg-black/30 max-w-full leading-none">
-            <img
-              key={currentIndex}
-              src={currentPhoto}
-              alt={caption ? `${caption} - Foto ${currentIndex + 1}` : "Foto Kegiatan"}
-              className="max-h-[58vh] sm:max-h-[64vh] w-auto max-w-[92vw] sm:max-w-3xl h-auto object-contain block animate-in fade-in duration-200"
-            />
+            {failedIndices[currentIndex] ? (
+              <div className="w-72 sm:w-96 h-56 flex flex-col items-center justify-center gap-2 text-slate-300 bg-slate-900/90 p-6 text-center">
+                <ImageIcon size={28} className="text-[#FACC15]" />
+                <span className="text-xs font-heading font-bold">Foto tidak dapat dimuat</span>
+                <span className="text-[11px] text-slate-400">
+                  Link gambar kemungkinan sudah kadaluarsa dari sumber asalnya.
+                </span>
+              </div>
+            ) : (
+              <img
+                key={`${currentIndex}-${currentPhoto}`}
+                src={toDisplayPhotoUrl(currentPhoto)}
+                alt={caption ? `${caption} - Foto ${currentIndex + 1}` : "Foto Kegiatan"}
+                onError={(e) =>
+                  handlePhotoImgError(e, currentPhoto, () => {
+                    setFailedIndices((prev) =>
+                      prev[currentIndex] ? prev : { ...prev, [currentIndex]: true }
+                    );
+                  })
+                }
+                className="max-h-[58vh] sm:max-h-[64vh] w-auto max-w-[92vw] sm:max-w-3xl h-auto object-contain block animate-in fade-in duration-200"
+              />
+            )}
           </div>
         </div>
 
@@ -152,7 +172,12 @@ export default function LightboxModal({
                         : "border-white/25 opacity-65 hover:opacity-100"
                     }`}
                   >
-                    <img src={p} alt="" className="w-full h-full object-cover" />
+                    <img
+                      src={toDisplayPhotoUrl(p)}
+                      alt=""
+                      onError={(e) => handlePhotoImgError(e, p)}
+                      className="w-full h-full object-cover"
+                    />
                   </button>
                 );
               })}

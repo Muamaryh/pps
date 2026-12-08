@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { ZoomIn, Calendar, MapPin, Image as ImageIcon, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from "lucide-react";
+import { toDisplayPhotoUrl, handlePhotoImgError } from "../utils/imageUpload";
 
 export const INDO_MONTHS = {
   januari: 0, februari: 1, maret: 2, april: 3, mei: 4, juni: 5,
@@ -36,6 +37,8 @@ export default function GalleryCard({ item, onOpenLightbox }) {
   const [expanded, setExpanded] = useState(false);
   const [currentSlide, setCurrentSlide] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
+  const [mountedIndices, setMountedIndices] = useState(() => ({ 0: true }));
+  const [failedIndices, setFailedIndices] = useState(() => ({}));
 
   const photos = useMemo(() => getPhotos(item), [item]);
   const text = item.desc || "";
@@ -55,9 +58,32 @@ export default function GalleryCard({ item, onOpenLightbox }) {
     return () => clearInterval(timer);
   }, [photos.length, isHovered]);
 
+  // Mount active slide + preload next slide smoothly (avoids firing 10+ simultaneous requests per card)
+  useEffect(() => {
+    if (photos.length === 0) return;
+    setMountedIndices((prev) => {
+      const nextIdx = (currentSlide + 1) % photos.length;
+      if (prev[currentSlide] && prev[nextIdx]) return prev;
+      return { ...prev, [currentSlide]: true, [nextIdx]: true };
+    });
+  }, [currentSlide, photos.length]);
+
+  // Preload adjacent slide immediately when user hovers over the card
+  useEffect(() => {
+    if (!isHovered || photos.length <= 1) return;
+    setMountedIndices((prev) => {
+      const nextIdx = (currentSlide + 1) % photos.length;
+      const prevIdx = (currentSlide - 1 + photos.length) % photos.length;
+      if (prev[nextIdx] && prev[prevIdx]) return prev;
+      return { ...prev, [nextIdx]: true, [prevIdx]: true };
+    });
+  }, [isHovered, currentSlide, photos.length]);
+
   // Reset slide ke sampul (index 0) saat foto diganti di data
   useEffect(() => {
     setCurrentSlide(0);
+    setMountedIndices({ 0: true });
+    setFailedIndices({});
   }, [photos]);
 
   function handleCardClick() {
@@ -79,15 +105,33 @@ export default function GalleryCard({ item, onOpenLightbox }) {
       >
         {photos.length > 0 ? (
           <>
-            {/* Smooth Crossfade Stack: Gambar memudar lembut berganti ke gambar baru */}
+            {/* Smooth Crossfade Stack: Hanya render slide aktif + sebelah agar tidak membanjiri koneksi */}
             {photos.map((p, pIdx) => {
               const isCurrent = pIdx === currentSlide;
-              return (
+              if (!mountedIndices[pIdx] && !isCurrent) return null;
+              const isFailed = Boolean(failedIndices[pIdx]);
+              return isFailed ? (
+                <div
+                  key={`failed-${pIdx}-${p.slice(0, 40)}`}
+                  className={`absolute inset-0 w-full h-full flex flex-col items-center justify-center gap-1.5 bg-[#F7F5EE] dark:bg-[#0D1019] text-slate-500 dark:text-slate-400 transition-opacity duration-500 ${
+                    isCurrent ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"
+                  }`}
+                >
+                  <ImageIcon size={22} className="opacity-60" />
+                  <span className="text-[11px] font-heading font-bold">Foto tidak tersedia</span>
+                </div>
+              ) : (
                 <img
                   key={`${pIdx}-${p.slice(0, 40)}`}
-                  src={p}
+                  src={toDisplayPhotoUrl(p)}
                   alt={`${item.title} - ${pIdx + 1}`}
-                  loading={pIdx === 0 ? "eager" : "lazy"}
+                  loading="eager"
+                  decoding="async"
+                  onError={(e) =>
+                    handlePhotoImgError(e, p, () => {
+                      setFailedIndices((prev) => (prev[pIdx] ? prev : { ...prev, [pIdx]: true }));
+                    })
+                  }
                   className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-1000 ease-in-out ${
                     isCurrent ? "opacity-100 z-10 scale-100" : "opacity-0 z-0 scale-100 pointer-events-none"
                   } group-hover:scale-105 transition-transform duration-700 ease-out`}

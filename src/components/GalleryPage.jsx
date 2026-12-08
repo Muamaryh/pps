@@ -18,6 +18,7 @@ import {
   Loader2,
 } from "lucide-react";
 import GalleryCard, { parseDateScore, getPhotos } from "./GalleryCard";
+import { toDisplayPhotoUrl, handlePhotoImgError } from "../utils/imageUpload";
 
 export default function GalleryPage({
   gallery = [],
@@ -227,8 +228,9 @@ export default function GalleryPage({
                 <div className="absolute inset-y-0 -left-28 -right-28 skew-x-[18deg] overflow-hidden">
                   {/* Activity Photo: Redup bergaya cetakan koran saat diam, warna asli penuh saat di-hover */}
                   <img
-                    src={clip.photo}
+                    src={toDisplayPhotoUrl(clip.photo)}
                     alt={clip.title}
+                    onError={(e) => handlePhotoImgError(e, clip.photo)}
                     className="w-full h-full object-cover object-center grayscale contrast-125 sepia-[28%] brightness-[0.68] dark:brightness-[0.55] group-hover/slash:grayscale-0 group-hover/slash:sepia-0 group-hover/slash:contrast-105 group-hover/slash:brightness-105 transition-all duration-300"
                   />
 

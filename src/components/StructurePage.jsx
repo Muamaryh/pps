@@ -15,6 +15,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { getSubMembers } from "../services/orgService";
+import { toDisplayPhotoUrl, handlePhotoImgError } from "../utils/imageUpload";
 
 // Clean descriptive subtitles for departments
 const ROLE_DESCRIPTIONS = {
@@ -378,8 +379,9 @@ export default function StructurePage({
             {member.photo ? (
               <>
                 <img
-                  src={member.photo}
+                  src={toDisplayPhotoUrl(member.photo)}
                   alt={member.name}
+                  onError={(e) => handlePhotoImgError(e, member.photo)}
                   className="w-full h-full object-cover object-top group-hover/card:scale-106 transition-transform duration-500 ease-out"
                 />
                 {/* Tactical Viewfinder Corner Reticles */}
@@ -543,8 +545,9 @@ export default function StructurePage({
                     {sub.photo ? (
                       <>
                         <img
-                          src={sub.photo}
+                          src={toDisplayPhotoUrl(sub.photo)}
                           alt={sub.name}
+                          onError={(e) => handlePhotoImgError(e, sub.photo)}
                           className="w-full h-full object-cover object-top group-hover/subitem:scale-105 transition-transform"
                         />
                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/subitem:opacity-100 flex items-center justify-center transition-opacity text-white">
@@ -650,8 +653,9 @@ export default function StructurePage({
                 <div className="absolute inset-y-0 -left-28 -right-28 skew-x-[18deg] overflow-hidden">
                   {fig.photo ? (
                     <img
-                      src={fig.photo}
+                      src={toDisplayPhotoUrl(fig.photo)}
                       alt={fig.name}
+                      onError={(e) => handlePhotoImgError(e, fig.photo)}
                       className="w-full h-full object-cover object-top grayscale contrast-125 sepia-[28%] brightness-[0.68] dark:brightness-[0.55] group-hover/slash:grayscale-0 group-hover/slash:sepia-0 group-hover/slash:contrast-105 group-hover/slash:brightness-105 transition-all duration-300"
                     />
                   ) : (
