@@ -3688,7 +3688,7 @@ export default function AdminModal({
     const uploaded = await importImageUrlToCloud(cleanUrl);
     if (!uploaded.ok || !uploaded.url) {
       setOrgPhotoLinkModal((prev) => ({ ...prev, isImporting: false }));
-      onShowToast(uploaded.error || "Gagal menyimpan foto ke ImgBB.", "error");
+      onShowToast(uploaded.error || "Gagal menyimpan foto ke Cloudinary.", "error");
       return;
     }
 
@@ -3696,7 +3696,7 @@ export default function AdminModal({
 
     if (targetType === "member" && memberIndex !== null) {
       handleMemberChange(memberIndex, "photo", permanentUrl);
-      onShowToast("Foto profil pengurus HD berhasil disimpan permanen ke ImgBB!", "success");
+      onShowToast("Foto profil pengurus HD berhasil disimpan permanen ke Cloudinary!", "success");
     } else if (targetType === "subMember" && memberIndex !== null && subIndex !== null) {
       setFormData((prev) => {
         const newOrg = [...prev.org];
@@ -3715,13 +3715,13 @@ export default function AdminModal({
         }
         return { ...prev, org: newOrg };
       });
-      onShowToast("Foto staf divisi HD berhasil disimpan permanen ke ImgBB!", "success");
+      onShowToast("Foto staf divisi HD berhasil disimpan permanen ke Cloudinary!", "success");
     } else if (targetType === "addDivision") {
       setAddDivisionModal((prev) => ({
         ...prev,
         photo: permanentUrl,
       }));
-      onShowToast("Foto kepala divisi HD berhasil disimpan permanen ke ImgBB!", "success");
+      onShowToast("Foto kepala divisi HD berhasil disimpan permanen ke Cloudinary!", "success");
     }
 
     setOrgPhotoLinkModal({
@@ -4080,10 +4080,10 @@ export default function AdminModal({
         isImporting: false,
         progress: null,
       }));
-      const firstError = failedItems[0]?.error || "Link gagal diimpor ke ImgBB.";
+      const firstError = failedItems[0]?.error || "Link gagal diimpor ke Cloudinary.";
       if (succeededUrls.length > 0) {
         onShowToast(
-          `${succeededUrls.length} foto tersimpan ke ImgBB, ${failedItems.length} link gagal (${firstError}).`,
+          `${succeededUrls.length} foto tersimpan ke Cloudinary, ${failedItems.length} link gagal (${firstError}).`,
           "warning"
         );
       } else {
@@ -6450,7 +6450,7 @@ export default function AdminModal({
                                           Foto Dokumentasi ({photos.length} Foto)
                                         </label>
                                         <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                          Foto pertama otomatis jadi sampul. Unggah file otomatis disimpan permanen ke ImgBB HD, atau tempel banyak Link HD sekaligus.
+                                          Foto pertama otomatis jadi sampul. Unggah file otomatis disimpan permanen ke Cloudinary CDN, atau tempel banyak Link HD sekaligus.
                                         </span>
                                       </div>
                                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -12480,7 +12480,7 @@ export default function AdminModal({
                   </div>
                   <div className="min-w-0">
                     <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
-                      Tambah Link Foto HD (Auto-Simpan ImgBB)
+                      Tambah Link Foto HD (Auto-Simpan Cloudinary)
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
                       Album: {targetTitle}
@@ -12507,7 +12507,7 @@ export default function AdminModal({
                     Tempel 1 atau Banyak URL Gambar (Discord, Imgur, PostImages, dll)
                   </label>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                    Pisahkan dengan baris baru (Enter), spasi, atau koma. Semua link otomatis disimpan permanen ke ImgBB HD agar tidak kadaluarsa setelah 24 jam.
+                    Pisahkan dengan baris baru (Enter), spasi, atau koma. Semua link otomatis disimpan permanen ke Cloudinary CDN agar tidak kadaluarsa setelah 24 jam.
                   </p>
                   <textarea
                     rows={6}
@@ -12609,8 +12609,8 @@ export default function AdminModal({
                         <Loader2 size={14} className="animate-spin text-[#DC2626]" />
                         <span>
                           {bulkPhotoLinkModal.progress
-                            ? `Menyimpan ke ImgBB (${bulkPhotoLinkModal.progress.done}/${bulkPhotoLinkModal.progress.total})...`
-                            : "Menyimpan ke ImgBB..."}
+                            ? `Menyimpan ke Cloudinary (${bulkPhotoLinkModal.progress.done}/${bulkPhotoLinkModal.progress.total})...`
+                            : "Menyimpan ke Cloudinary..."}
                         </span>
                       </>
                     ) : (
@@ -12618,8 +12618,8 @@ export default function AdminModal({
                         <Plus size={14} className="text-[#DC2626]" />
                         <span>
                           {parsedPreview.validUrls.length > 0
-                            ? `Simpan ${parsedPreview.validUrls.length} Foto ke ImgBB`
-                            : "Simpan Foto ke ImgBB"}
+                            ? `Simpan ${parsedPreview.validUrls.length} Foto ke Cloudinary`
+                            : "Simpan Foto ke Cloudinary"}
                         </span>
                       </>
                     )}
@@ -12680,7 +12680,7 @@ export default function AdminModal({
                   </div>
                   <div className="min-w-0">
                     <h4 className="font-heading font-black text-sm uppercase text-slate-900 dark:text-slate-100">
-                      Foto Profil via Link HD (Auto-ImgBB)
+                      Foto Profil via Link HD (Auto-Cloudinary)
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
                       {orgPhotoLinkModal.targetLabel || "Pengurus & Divisi"}
@@ -12714,7 +12714,7 @@ export default function AdminModal({
                     Tempel URL Foto (Discord, Imgur, PostImages, dll)
                   </label>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                    Foto otomatis disimpan permanen ke ImgBB HD agar tidak kadaluarsa setelah 24 jam dan tetap ringan di database.
+                    Foto otomatis disimpan permanen ke Cloudinary CDN agar tidak kadaluarsa setelah 24 jam dan tetap ringan di database.
                   </p>
                   <input
                     type="text"
@@ -12748,7 +12748,7 @@ export default function AdminModal({
                         <div className="min-w-0">
                           <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
                             <CheckCircle2 size={13} />
-                            <span>Link valid siap disimpan ke ImgBB</span>
+                            <span>Link valid siap disimpan ke Cloudinary</span>
                           </span>
                           <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 break-all line-clamp-2">
                             {cleanUrlPreview}
@@ -12791,7 +12791,7 @@ export default function AdminModal({
                     {orgPhotoLinkModal.isImporting ? (
                       <>
                         <Loader2 size={14} className="animate-spin text-[#DC2626]" />
-                        <span>Menyimpan ke ImgBB...</span>
+                        <span>Menyimpan ke Cloudinary...</span>
                       </>
                     ) : (
                       <>
