@@ -25,6 +25,12 @@ export function isImgbbUrl(url) {
   );
 }
 
+export function isCloudinaryUrl(url) {
+  return /^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\/.+$/i.test(
+    String(url || "").trim()
+  );
+}
+
 /**
  * Rewrite ImgBB URLs to our same-origin `/cdn-ibb/` proxy path when rendered in the browser.
  * Bypasses ISP DNS/TrustPositif blocks and adblocker rules while keeping canonical URLs in Firestore.
@@ -150,13 +156,13 @@ export async function importImageUrlToCloud(rawUrl) {
     return { ok: false, originalUrl: rawUrl, error: "URL gambar kosong." };
   }
 
-  // Already permanently hosted on ImgBB -> keep directly
-  if (isImgbbUrl(normalized)) {
+  // Already permanently hosted on Cloudinary CDN -> keep directly
+  if (isCloudinaryUrl(normalized)) {
     return {
       ok: true,
       url: normalized,
       originalUrl: rawUrl,
-      provider: "imgbb",
+      provider: "cloudinary",
       alreadyHosted: true,
     };
   }

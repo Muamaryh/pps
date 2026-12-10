@@ -3933,6 +3933,7 @@ export default function AdminModal({
 
     setGalleryFileUploadState({ index, done: 0, total: validFiles.length });
     const addedUrls = [];
+    let cloudinaryCount = 0;
     let imgbbCount = 0;
     let fallbackCount = 0;
     let failedCount = 0;
@@ -3941,7 +3942,8 @@ export default function AdminModal({
       const res = await uploadImageFileToCloud(validFiles[i]);
       if (res?.ok && res.url) {
         addedUrls.push(res.url);
-        if (res.usedCloud) imgbbCount++;
+        if (res.provider === "cloudinary") cloudinaryCount++;
+        else if (res.usedCloud) imgbbCount++;
         else fallbackCount++;
       } else {
         failedCount++;
@@ -3973,12 +3975,15 @@ export default function AdminModal({
     }
 
     if (addedUrls.length > 0 && failedCount === 0) {
+      const cloudCount = cloudinaryCount + imgbbCount;
       const modeText =
-        imgbbCount === addedUrls.length
+        cloudinaryCount === addedUrls.length
+          ? "ke Cloudinary CDN"
+          : imgbbCount === addedUrls.length
           ? "ke ImgBB HD"
           : fallbackCount === addedUrls.length
           ? "(kompres HD permanen)"
-          : `(${imgbbCount} ImgBB HD, ${fallbackCount} kompres HD)`;
+          : `(${cloudCount} Cloud HD, ${fallbackCount} kompres HD)`;
       onShowToast(`${addedUrls.length} foto berhasil diunggah ${modeText}!`, "success");
     } else if (addedUrls.length > 0 && failedCount > 0) {
       onShowToast(`${addedUrls.length} foto berhasil ditambahkan, ${failedCount} gagal diproses.`, "warning");

@@ -1,14 +1,17 @@
 // ==========================================================================
-// NETLIFY FUNCTION: PERMANENT HD IMAGE UPLOADER -> IMGBB
+// NETLIFY FUNCTION: PERMANENT HD IMAGE UPLOADER -> CLOUDINARY (PRIMARY)
 // Supports both direct multipart file uploads ("Unggah File") and remote URL
 // imports ("+ Tambah Link HD", including Discord attachments), with automatic
-// binary fallback when upstream hosting is temporarily unavailable.
-// Zero external dependencies (Node 20+ native fetch/FormData/Blob).
+// ImgBB / binary fallback if Cloudinary is not yet configured.
+// Zero external dependencies (Node 20+ native crypto/fetch/FormData/Blob).
 // ==========================================================================
+
+import { createHash } from "node:crypto";
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB download cap
 const MAX_FALLBACK_BINARY_BYTES = 5.5 * 1024 * 1024; // Netlify 6 MB payload cap
 const IMGBB_API_URL = "https://api.imgbb.com/1/upload";
+const CLOUDINARY_FOLDER = "pps-dokumentasi";
 
 const MIME_TO_EXT = {
   "image/jpeg": "jpg",
@@ -28,17 +31,99 @@ const EXT_TO_MIME = {
   avif: "image/avif",
 };
 
-function getImgbbApiKey() {
+function readServerEnv(name) {
   try {
     if (typeof globalThis !== "undefined" && globalThis.Netlify?.env?.get) {
-      const val = globalThis.Netlify.env.get("IMGBB_API_KEY");
+      const val = globalThis.Netlify.env.get(name);
       if (val && String(val).trim()) return String(val).trim();
     }
   } catch {
     // Fallback to process.env below
   }
-  const envVal = typeof process !== "undefined" ? process.env?.IMGBB_API_KEY : "";
+  const envVal = typeof process !== "undefined" ? process.env?.[name] : "";
   return String(envVal || "").trim();
+}
+
+function getCloudinaryConfig() {
+  const rawUrl = readServerEnv("CLOUDINARY_URL").replace(/^CLOUDINARY_URL=/i, "").trim();
+  if (rawUrl) {
+    const m = rawUrl.match(/^cloudinary:\/\/([^:]+):([^@]+)@([A-Za-z0-9_-]+)$/i);
+    if (m) {
+      return {
+        apiKey: decodeURIComponent(m[1]),
+        apiSecret: decodeURIComponent(m[2]),
+        cloudName: m[3],
+      };
+    }
+  }
+  const cloudName = readServerEnv("CLOUDINARY_CLOUD_NAME");
+  const apiKey = readServerEnv("CLOUDINARY_API_KEY");
+  const apiSecret = readServerEnv("CLOUDINARY_API_SECRET");
+  if (cloudName && apiKey && apiSecret) {
+    return { cloudName, apiKey, apiSecret };
+  }
+  return null;
+}
+
+function getImgbbApiKey() {
+  return readServerEnv("IMGBB_API_KEY");
+}
+
+function optimizeCloudinaryDeliveryUrl(secureUrl) {
+  const clean = String(secureUrl || "").trim();
+  if (!clean) return "";
+  // Inject automatic format + high visual quality delivery (f_auto,q_auto) for fast global CDN loading
+  return clean.replace(
+    /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(?!f_auto)/i,
+    "$1f_auto,q_auto/"
+  );
+}
+
+export function isExistingCloudinaryUrl(rawUrl) {
+  const clean = String(rawUrl || "").trim();
+  return /^https:\/\/res\.cloudinary\.com\/[A-Za-z0-9_-]+\/image\/upload\/.+$/i.test(clean);
+}
+
+async function tryUploadToCloudinary({ arrayBuffer, mimeType = "image/webp" }) {
+  const cfg = getCloudinaryConfig();
+  if (!cfg) {
+    return { ok: false, skipped: true, error: "CLOUDINARY_URL belum dikonfigurasi di server." };
+  }
+  try {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const paramsToSign = `folder=${CLOUDINARY_FOLDER}&timestamp=${timestamp}`;
+    const signature = createHash("sha1")
+      .update(`${paramsToSign}${cfg.apiSecret}`)
+      .digest("hex");
+
+    const base64DataUri = `data:${mimeType};base64,${Buffer.from(arrayBuffer).toString("base64")}`;
+    const form = new FormData();
+    form.append("file", base64DataUri);
+    form.append("api_key", cfg.apiKey);
+    form.append("timestamp", String(timestamp));
+    form.append("folder", CLOUDINARY_FOLDER);
+    form.append("signature", signature);
+
+    const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/upload`;
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = await resp.json().catch(() => null);
+    const rawSecureUrl = data?.secure_url || "";
+    if (resp.ok && /^https:\/\/res\.cloudinary\.com\//i.test(rawSecureUrl)) {
+      return {
+        ok: true,
+        url: optimizeCloudinaryDeliveryUrl(rawSecureUrl),
+        provider: "cloudinary",
+      };
+    }
+    const errMsg = data?.error?.message || `HTTP ${resp.status}`;
+    return { ok: false, error: `Cloudinary menolak unggahan (${errMsg})` };
+  } catch (err) {
+    return { ok: false, error: `Cloudinary error (${err?.message || "timeout"})` };
+  }
 }
 
 function isBlockedHost(hostname) {
@@ -110,7 +195,16 @@ export async function importUrlToImgbb(rawUrl) {
     return { ok: false, status: 400, error: "URL gambar wajib diisi." };
   }
 
-  if (isExistingImgbbUrl(cleanUrl)) {
+  if (isExistingCloudinaryUrl(cleanUrl)) {
+    return {
+      ok: true,
+      url: optimizeCloudinaryDeliveryUrl(cleanUrl),
+      provider: "cloudinary",
+      alreadyHosted: true,
+    };
+  }
+
+  if (!getCloudinaryConfig() && isExistingImgbbUrl(cleanUrl)) {
     return {
       ok: true,
       url: cleanUrl,
@@ -224,7 +318,22 @@ export async function importUrlToImgbb(rawUrl) {
     return { ok: false, status: 413, error: "Ukuran gambar terlalu besar (maksimal 15 MB)." };
   }
 
-  // 2. Upload permanently to ImgBB
+  // 2. Priority 1: Upload permanently to Cloudinary global CDN
+  const cloudinaryAttempt = await tryUploadToCloudinary({
+    arrayBuffer,
+    mimeType,
+  });
+
+  if (cloudinaryAttempt.ok && cloudinaryAttempt.url) {
+    return {
+      ok: true,
+      url: cloudinaryAttempt.url,
+      provider: "cloudinary",
+      alreadyHosted: false,
+    };
+  }
+
+  // 3. Priority 2: Fallback to ImgBB if Cloudinary is not configured or temporarily unavailable
   const imgbbAttempt = await tryUploadToImgbb({
     arrayBuffer,
     fileName: parsed.pathname.split("/").pop() || `pps-photo.${ext}`,
@@ -239,21 +348,22 @@ export async function importUrlToImgbb(rawUrl) {
     };
   }
 
-  // 3. Automatic binary fallback if ImgBB is temporarily unreachable
+  // 4. Automatic binary fallback if external hosts are temporarily unreachable
+  const primaryErr = (!cloudinaryAttempt.skipped && cloudinaryAttempt.error) || imgbbAttempt.error;
   if (arrayBuffer.byteLength <= MAX_FALLBACK_BINARY_BYTES) {
     return {
       ok: true,
       fallbackBinary: true,
       binaryData: arrayBuffer,
       mimeType,
-      uploadError: imgbbAttempt.error || "ImgBB unavailable",
+      uploadError: primaryErr || "Upload host unavailable",
     };
   }
 
   return {
     ok: false,
     status: 502,
-    error: `${String(imgbbAttempt.error || "Gagal mengunggah ke ImgBB").slice(0, 120)} dan gambar melebihi batas fallback 5,5 MB.`,
+    error: `${String(primaryErr || "Gagal mengunggah gambar").slice(0, 120)} dan gambar melebihi batas fallback 5,5 MB.`,
   };
 }
 
@@ -275,6 +385,22 @@ export async function uploadBufferToImgbb({ arrayBuffer, mimeType, fileName = ""
     return { ok: false, status: 413, error: "Ukuran file melebihi batas unggahan fungsi (5,5 MB)." };
   }
 
+  // Priority 1: Cloudinary global CDN
+  const cloudinaryAttempt = await tryUploadToCloudinary({
+    arrayBuffer,
+    mimeType: resolvedMime,
+  });
+
+  if (cloudinaryAttempt.ok && cloudinaryAttempt.url) {
+    return {
+      ok: true,
+      url: cloudinaryAttempt.url,
+      provider: "cloudinary",
+      alreadyHosted: false,
+    };
+  }
+
+  // Priority 2: ImgBB fallback
   const imgbbAttempt = await tryUploadToImgbb({
     arrayBuffer,
     fileName: fileName || `pps-photo.${ext}`,
@@ -289,10 +415,11 @@ export async function uploadBufferToImgbb({ arrayBuffer, mimeType, fileName = ""
     };
   }
 
+  const primaryErr = (!cloudinaryAttempt.skipped && cloudinaryAttempt.error) || imgbbAttempt.error;
   return {
     ok: false,
     status: 502,
-    error: String(imgbbAttempt.error || "Gagal mengunggah gambar ke ImgBB.").slice(0, 140),
+    error: String(primaryErr || "Gagal mengunggah gambar ke server.").slice(0, 140),
     canFallback: true,
   };
 }
@@ -348,7 +475,7 @@ export default async (req) => {
     return jsonResponse({
       ok: true,
       url: uploadRes.url,
-      provider: "imgbb",
+      provider: uploadRes.provider || "cloudinary",
       alreadyHosted: false,
     });
   }
@@ -382,7 +509,7 @@ export default async (req) => {
   return jsonResponse({
     ok: true,
     url: result.url,
-    provider: "imgbb",
+    provider: result.provider || "cloudinary",
     alreadyHosted: Boolean(result.alreadyHosted),
   });
 };
