@@ -62,9 +62,55 @@ function isValidWebhookUrl(url) {
   return /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+/i.test(url.trim());
 }
 
+const MEMBER_MASK_QUERY = ["fullName", "icNumber", "dob", "discordTag", "status"]
+  .map((f) => `mask.fieldPaths=${encodeURIComponent(f)}`)
+  .join("&");
+
+async function fetchWithRetry(url, options = {}, { retries = 4, baseDelayMs = 1500, label = "Request" } = {}) {
+  let lastRes = null;
+  let lastErr = null;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: options.signal || AbortSignal.timeout(15000),
+      });
+      lastRes = res;
+
+      const isRetryable = res.status === 429 || res.status >= 500;
+      if (res.ok || !isRetryable || attempt === retries) {
+        return res;
+      }
+
+      const retryAfterSec = Number(res.headers.get("retry-after"));
+      const delayMs =
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 30000)
+          : Math.round(baseDelayMs * Math.pow(2, attempt) + Math.random() * 400);
+
+      console.warn(
+        `[Birthday Bot] ${label} mendapat HTTP ${res.status} (percobaan ${attempt + 1}/${retries + 1}), mencoba ulang dalam ${delayMs}ms...`
+      );
+      await new Promise((r) => setTimeout(r, delayMs));
+    } catch (err) {
+      lastErr = err;
+      if (attempt === retries) throw err;
+      const delayMs = Math.round(baseDelayMs * Math.pow(2, attempt) + Math.random() * 400);
+      console.warn(
+        `[Birthday Bot] ${label} gagal jaringan (${err?.message || "error"}), mencoba ulang dalam ${delayMs}ms...`
+      );
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+
+  if (lastRes) return lastRes;
+  throw lastErr || new Error(`${label} gagal setelah ${retries + 1} percobaan`);
+}
+
 async function fetchWebhookConfig() {
   const url = `https://firestore.googleapis.com/v1/projects/${CONFIG_PROJECT_ID}/databases/(default)/documents/pps_website/discord_webhook_config`;
-  const res = await fetch(url);
+  const res = await fetchWithRetry(url, {}, { label: "Konfigurasi webhook" });
   if (!res.ok) throw new Error(`Gagal membaca konfigurasi webhook (HTTP ${res.status})`);
   const data = await res.json();
   const f = data.fields || {};
@@ -79,16 +125,20 @@ async function fetchWebhookConfig() {
 
 async function saveLastBirthdaySentDate(dateKey) {
   const url = `https://firestore.googleapis.com/v1/projects/${CONFIG_PROJECT_ID}/databases/(default)/documents/pps_website/discord_webhook_config?updateMask.fieldPaths=lastAutoBirthdaySentDate&updateMask.fieldPaths=lastAutoBirthdaySentAt`;
-  const res = await fetch(url, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      fields: {
-        lastAutoBirthdaySentDate: { stringValue: dateKey },
-        lastAutoBirthdaySentAt: { stringValue: new Date().toISOString() },
-      },
-    }),
-  });
+  const res = await fetchWithRetry(
+    url,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fields: {
+          lastAutoBirthdaySentDate: { stringValue: dateKey },
+          lastAutoBirthdaySentAt: { stringValue: new Date().toISOString() },
+        },
+      }),
+    },
+    { retries: 2, label: "Simpan guard tanggal" }
+  );
   if (!res.ok) {
     console.warn(`[Birthday Bot] Warning: gagal menyimpan guard lastAutoBirthdaySentDate (HTTP ${res.status})`);
   }
@@ -101,10 +151,11 @@ async function fetchAllMembers() {
 
   do {
     guard++;
+    // Use mask.fieldPaths to fetch ONLY lightweight text fields (~50 KB instead of 20+ MB base64 photos)
     const url =
-      `https://firestore.googleapis.com/v1/projects/${MEMBERS_PROJECT_ID}/databases/(default)/documents/artifacts/portal-anggota-app/public/data/members?pageSize=200` +
+      `https://firestore.googleapis.com/v1/projects/${MEMBERS_PROJECT_ID}/databases/(default)/documents/artifacts/portal-anggota-app/public/data/members?pageSize=200&${MEMBER_MASK_QUERY}` +
       (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
-    const res = await fetch(url);
+    const res = await fetchWithRetry(url, {}, { label: `Database anggota (hal ${guard})` });
     if (!res.ok) throw new Error(`Gagal memuat database anggota (HTTP ${res.status})`);
     const data = await res.json();
     allDocs = allDocs.concat(data.documents || []);

@@ -72,9 +72,67 @@ function isValidWebhookUrl(url) {
   return /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+/i.test(url.trim());
 }
 
+const KAS_MASK_QUERY = [
+  "type",
+  "amount",
+  "title",
+  "category",
+  "wallet",
+  "fromWallet",
+  "toWallet",
+  "responsible",
+  "memberName",
+  "date",
+  "timestamp",
+]
+  .map((f) => `mask.fieldPaths=${encodeURIComponent(f)}`)
+  .join("&");
+
+async function fetchWithRetry(url, options = {}, { retries = 4, baseDelayMs = 1500, label = "Request" } = {}) {
+  let lastRes = null;
+  let lastErr = null;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: options.signal || AbortSignal.timeout(15000),
+      });
+      lastRes = res;
+
+      const isRetryable = res.status === 429 || res.status >= 500;
+      if (res.ok || !isRetryable || attempt === retries) {
+        return res;
+      }
+
+      const retryAfterSec = Number(res.headers.get("retry-after"));
+      const delayMs =
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 30000)
+          : Math.round(baseDelayMs * Math.pow(2, attempt) + Math.random() * 400);
+
+      console.warn(
+        `[Monthly Kas] ${label} mendapat HTTP ${res.status} (percobaan ${attempt + 1}/${retries + 1}), mencoba ulang dalam ${delayMs}ms...`
+      );
+      await new Promise((r) => setTimeout(r, delayMs));
+    } catch (err) {
+      lastErr = err;
+      if (attempt === retries) throw err;
+      const delayMs = Math.round(baseDelayMs * Math.pow(2, attempt) + Math.random() * 400);
+      console.warn(
+        `[Monthly Kas] ${label} gagal jaringan (${err?.message || "error"}), mencoba ulang dalam ${delayMs}ms...`
+      );
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+
+  if (lastRes) return lastRes;
+  throw lastErr || new Error(`${label} gagal setelah ${retries + 1} percobaan`);
+}
+
 async function fetchWebhookConfig() {
   const url = `https://firestore.googleapis.com/v1/projects/${CONFIG_PROJECT_ID}/databases/(default)/documents/pps_website/discord_webhook_config`;
-  const res = await fetch(url);
+  const res = await fetchWithRetry(url, {}, { label: "Konfigurasi webhook" });
   if (!res.ok) throw new Error(`Gagal membaca konfigurasi webhook (HTTP ${res.status})`);
   const data = await res.json();
   const f = data.fields || {};
@@ -89,16 +147,20 @@ async function fetchWebhookConfig() {
 
 async function saveLastAutoReportMonth(monthKey) {
   const url = `https://firestore.googleapis.com/v1/projects/${CONFIG_PROJECT_ID}/databases/(default)/documents/pps_website/discord_webhook_config?updateMask.fieldPaths=lastAutoKasReportMonth&updateMask.fieldPaths=lastAutoKasReportSentAt`;
-  const res = await fetch(url, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      fields: {
-        lastAutoKasReportMonth: { stringValue: monthKey },
-        lastAutoKasReportSentAt: { stringValue: new Date().toISOString() },
-      },
-    }),
-  });
+  const res = await fetchWithRetry(
+    url,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fields: {
+          lastAutoKasReportMonth: { stringValue: monthKey },
+          lastAutoKasReportSentAt: { stringValue: new Date().toISOString() },
+        },
+      }),
+    },
+    { retries: 2, label: "Simpan guard bulan" }
+  );
   if (!res.ok) {
     console.warn(`[Monthly Kas] Warning: gagal menyimpan guard lastAutoKasReportMonth (HTTP ${res.status})`);
   }
@@ -112,9 +174,9 @@ async function fetchAllKasTransactions() {
   do {
     guard++;
     const url =
-      `https://firestore.googleapis.com/v1/projects/${KAS_PROJECT_ID}/databases/(default)/documents/artifacts/portal-anggota-app/public/data/kas_ledger?pageSize=200` +
+      `https://firestore.googleapis.com/v1/projects/${KAS_PROJECT_ID}/databases/(default)/documents/artifacts/portal-anggota-app/public/data/kas_ledger?pageSize=200&${KAS_MASK_QUERY}` +
       (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
-    const res = await fetch(url);
+    const res = await fetchWithRetry(url, {}, { label: `Buku kas (hal ${guard})` });
     if (!res.ok) throw new Error(`Gagal memuat buku kas (HTTP ${res.status})`);
     const data = await res.json();
     allDocs = allDocs.concat(data.documents || []);
