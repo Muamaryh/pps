@@ -142,7 +142,7 @@ export function formatMemberDobWithAge(dobStr, now = new Date()) {
   const dob = String(dobStr || "").trim();
   if (!dob) return "-";
   const age = getMemberAge(dob, now);
-  return age === null ? dob : `${dob} (usia ${age})`;
+  return age === null ? dob : `${dob} (usia ${age} tahun)`;
 }
 
 export function getMemberBirthdayStatus(dobStr, now = new Date()) {

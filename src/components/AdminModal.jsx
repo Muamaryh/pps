@@ -153,7 +153,7 @@ const LAST_ADMIN_ACCOUNT_ID_KEY = "pps_admin_last_account_id";
 
 function formatMemberNameCidAge(member) {
   const age = getMemberAge(member?.dob);
-  return [member?.fullName || "-", member?.icNumber || "-", age === null ? "-" : age].join(" - ");
+  return [member?.fullName || "-", member?.icNumber || "-", age === null ? "-" : `${age} tahun`].join(" - ");
 }
 
 function readStoredAdminSession() {
@@ -6938,6 +6938,15 @@ export default function AdminModal({
                                   </div>
                                   <div className="truncate">
                                     <span className="text-slate-400">CID:</span> <strong className="text-red-600 dark:text-amber-300">{applicant.icNumber || "-"}</strong>
+                                  </div>
+                                  <div className="truncate" title={formatMemberDobWithAge(applicant.dob)}>
+                                    <span className="text-slate-400">DOB:</span> <strong>{formatMemberDobWithAge(applicant.dob)}</strong>
+                                  </div>
+                                  <div
+                                    className="pt-1.5 mt-1 border-t border-black/10 dark:border-white/10 text-[11px] font-bold text-slate-800 dark:text-slate-200 select-all break-words"
+                                    title="Nama - CID - Usia"
+                                  >
+                                    {formatMemberNameCidAge(applicant)}
                                   </div>
                                 </div>
                               </div>
