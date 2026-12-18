@@ -89,6 +89,62 @@ export function parseMemberDob(dobStr) {
   return null;
 }
 
+export function getMemberAge(dobStr, now = new Date()) {
+  const parsed = parseMemberDob(dobStr);
+  if (!parsed) return null;
+
+  let age = now.getFullYear() - parsed.year;
+  const month = now.getMonth() + 1;
+  if (month < parsed.month || (month === parsed.month && now.getDate() < parsed.day)) {
+    age -= 1;
+  }
+  return age >= 0 ? age : null;
+}
+
+function compareDobNumber(value, operator, target) {
+  if (operator === "<=") return value <= target;
+  if (operator === ">=") return value >= target;
+  if (operator === "<") return value < target;
+  if (operator === ">") return value > target;
+  return value === target;
+}
+
+/**
+ * Filter cepat di kolom cari: "usia>=21", "usia<=20", "lahir<=2005", "lahir=2005", "<=2005".
+ * Mengembalikan null kalau query bukan filter usia/tahun lahir (lanjut ke pencarian teks biasa).
+ */
+export function matchDobFilterQuery(dobStr, rawQuery, now = new Date()) {
+  const q = String(rawQuery || "").trim().toLowerCase();
+  if (!q) return null;
+
+  const ageMatch = q.match(
+    /^(?:usia|umur|age)\s*(<=|>=|<|>|=)?\s*(\d{1,3})(?:\s*(?:th|thn|tahun))?$/
+  );
+  if (ageMatch) {
+    const age = getMemberAge(dobStr, now);
+    if (age === null) return false;
+    return compareDobNumber(age, ageMatch[1] || "=", Number(ageMatch[2]));
+  }
+
+  const yearMatch = q.match(
+    /^(?:tahun\s+lahir|thn\s+lahir|tahun|lahir|yob)?\s*(<=|>=|<|>|=)?\s*(19\d{2}|20\d{2})$/
+  );
+  if (yearMatch) {
+    const parsed = parseMemberDob(dobStr);
+    if (!parsed) return false;
+    return compareDobNumber(parsed.year, yearMatch[1] || "=", Number(yearMatch[2]));
+  }
+
+  return null;
+}
+
+export function formatMemberDobWithAge(dobStr, now = new Date()) {
+  const dob = String(dobStr || "").trim();
+  if (!dob) return "-";
+  const age = getMemberAge(dob, now);
+  return age === null ? dob : `${dob} (usia ${age})`;
+}
+
 export function getMemberBirthdayStatus(dobStr, now = new Date()) {
   const parsed = parseMemberDob(dobStr);
   if (!parsed) return null;

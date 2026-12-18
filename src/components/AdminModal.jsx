@@ -139,6 +139,9 @@ import {
 } from "../services/kasService";
 import {
   getBirthdayBuckets,
+  getMemberAge,
+  matchDobFilterQuery,
+  formatMemberDobWithAge,
   getMemberBirthdayStatus,
   getTodayDateKey,
   buildBirthdayDiscordMessage,
@@ -147,6 +150,11 @@ import {
 const LEGACY_ADMIN_STORAGE_KEY = "pps_admin_session";
 const ADMIN_ACCOUNT_SESSION_KEY = "pps_admin_account_session_v2";
 const LAST_ADMIN_ACCOUNT_ID_KEY = "pps_admin_last_account_id";
+
+function formatMemberNameCidAge(member) {
+  const age = getMemberAge(member?.dob);
+  return [member?.fullName || "-", member?.icNumber || "-", age === null ? "-" : age].join(" - ");
+}
 
 function readStoredAdminSession() {
   if (typeof window === "undefined") return null;
@@ -4513,24 +4521,33 @@ export default function AdminModal({
   const filteredMembers = approvedMembersList.filter((m) => {
     // 1. Text Search Filter
     if (memberSearchQuery.trim()) {
-      const q = memberSearchQuery.toLowerCase();
-      const name = (m.fullName || "").toLowerCase();
-      const ic = (m.icNumber || "").toLowerCase();
-      const dob = (m.dob || "").toLowerCase();
-      const phone = (m.phone || "").toLowerCase();
-      const discord = (m.discordTag || "").toLowerCase();
-      const job = (m.statusJob || "").toLowerCase();
-      const gang = (m.statusGang || "").toLowerCase();
-      if (
-        !name.includes(q) &&
-        !ic.includes(q) &&
-        !dob.includes(q) &&
-        !phone.includes(q) &&
-        !discord.includes(q) &&
-        !job.includes(q) &&
-        !gang.includes(q)
-      ) {
-        return false;
+      const dobFilter = matchDobFilterQuery(m.dob, memberSearchQuery);
+      if (dobFilter !== null) {
+        if (!dobFilter) return false;
+      } else {
+        const q = memberSearchQuery.toLowerCase();
+        const name = (m.fullName || "").toLowerCase();
+        const ic = (m.icNumber || "").toLowerCase();
+        const dob = (m.dob || "").toLowerCase();
+        const phone = (m.phone || "").toLowerCase();
+        const discord = (m.discordTag || "").toLowerCase();
+        const job = (m.statusJob || "").toLowerCase();
+        const gang = (m.statusGang || "").toLowerCase();
+        const age = getMemberAge(m.dob);
+        const ageQuery = q.replace(/^usia\s+/, "").replace(/\s*(th|thn|tahun)$/, "").trim();
+        const ageMatch = age !== null && /^\d+$/.test(ageQuery) && String(age) === ageQuery;
+        if (
+          !name.includes(q) &&
+          !ic.includes(q) &&
+          !dob.includes(q) &&
+          !ageMatch &&
+          !phone.includes(q) &&
+          !discord.includes(q) &&
+          !job.includes(q) &&
+          !gang.includes(q)
+        ) {
+          return false;
+        }
       }
     }
 
@@ -4561,12 +4578,25 @@ export default function AdminModal({
 
   const filteredPendingMembers = pendingMembersList.filter((m) => {
     if (!memberSearchQuery.trim()) return true;
+    const dobFilter = matchDobFilterQuery(m.dob, memberSearchQuery);
+    if (dobFilter !== null) return dobFilter;
     const q = memberSearchQuery.toLowerCase();
     const name = (m.fullName || "").toLowerCase();
     const ic = (m.icNumber || "").toLowerCase();
+    const dob = (m.dob || "").toLowerCase();
+    const age = getMemberAge(m.dob);
+    const ageQuery = q.replace(/^usia\s+/, "").replace(/\s*(th|thn|tahun)$/, "").trim();
+    const ageMatch = age !== null && /^\d+$/.test(ageQuery) && String(age) === ageQuery;
     const phone = (m.phone || "").toLowerCase();
     const discord = (m.discordTag || "").toLowerCase();
-    return name.includes(q) || ic.includes(q) || phone.includes(q) || discord.includes(q);
+    return (
+      name.includes(q) ||
+      ic.includes(q) ||
+      dob.includes(q) ||
+      ageMatch ||
+      phone.includes(q) ||
+      discord.includes(q)
+    );
   });
 
   const filteredDismissedMembers = dismissedMembersList.filter((m) => {
@@ -7469,7 +7499,7 @@ export default function AdminModal({
                         <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                         <input
                           type="text"
-                          placeholder="Cari nama IC, No KTP, DOB, Discord, No HP, Job, atau Afiliasi..."
+                          placeholder="Cari nama IC, CID / No KTP, DOB, usia, Discord, No HP, Job, atau Afiliasi..."
                           value={memberSearchQuery}
                           onChange={(e) => setMemberSearchQuery(e.target.value)}
                           className="input-field w-full pl-9 pr-8 text-xs bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10"
@@ -7489,6 +7519,10 @@ export default function AdminModal({
                         Menampilkan <span className="text-[#DC2626] dark:text-[#FACC15]">{filteredMembers.length}</span> dari {approvedMembersList.length} anggota resmi
                       </div>
                     </div>
+
+                    <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                      Filter cepat di kolom cari: ketik <strong className="text-slate-700 dark:text-slate-200">usia&gt;=21</strong>, <strong className="text-slate-700 dark:text-slate-200">usia&lt;=20</strong>, <strong className="text-slate-700 dark:text-slate-200">usia=26</strong>, <strong className="text-slate-700 dark:text-slate-200">lahir&lt;=2005</strong>, atau <strong className="text-slate-700 dark:text-slate-200">lahir=2005</strong>
+                    </p>
 
                     {/* Filter Pills */}
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/10 dark:border-white/10 text-xs">
@@ -7712,6 +7746,12 @@ export default function AdminModal({
 
                             {/* Details List */}
                             <div className="grid grid-cols-2 gap-2 text-xs p-2.5 rounded bg-slate-50 dark:bg-[#14161F] border border-black/10 dark:border-white/10 font-mono">
+                              <div className="col-span-2 pb-1.5 border-b border-black/5 dark:border-white/5">
+                                <span className="text-[9px] text-slate-400 font-sans font-bold block">NAMA - CID - USIA:</span>
+                                <span className="text-slate-900 dark:text-slate-100 block text-[11px] font-bold select-all break-words">
+                                  {formatMemberNameCidAge(member)}
+                                </span>
+                              </div>
                               <div>
                                 <span className="text-[9px] text-slate-400 font-sans font-bold block">NO KTP / IC:</span>
                                 <strong className="text-[#DC2626] dark:text-[#FACC15] truncate block text-[11px]" title={member.icNumber}>
@@ -7726,8 +7766,8 @@ export default function AdminModal({
                               </div>
                               <div className="pt-1.5 border-t border-black/5 dark:border-white/5">
                                 <span className="text-[9px] text-slate-400 font-sans font-bold block">DATE OF BIRTH (DOB):</span>
-                                <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px] font-bold" title={member.dob || "-"}>
-                                  {member.dob || "-"}
+                                <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px] font-bold" title={formatMemberDobWithAge(member.dob)}>
+                                  {formatMemberDobWithAge(member.dob)}
                                 </span>
                               </div>
                               <div className="pt-1.5 border-t border-black/5 dark:border-white/5">
@@ -7984,7 +8024,8 @@ export default function AdminModal({
                           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                           <input
                             type="text"
-                            placeholder="Cari calon anggota (nama IC, CID, HP, Discord)..."
+                            placeholder="Cari calon anggota (nama IC, CID, usia, HP, Discord)..."
+                            title="Filter cepat: usia>=21, usia<=20, lahir<=2005, lahir=2005"
                             value={memberSearchQuery}
                             onChange={(e) => setMemberSearchQuery(e.target.value)}
                             className="input-field w-full pl-9 pr-8 text-xs bg-white dark:bg-[#20232E] text-slate-900 dark:text-slate-100 border border-black/15 dark:border-white/10"
@@ -8074,6 +8115,12 @@ export default function AdminModal({
                               </div>
 
                               <div className="grid grid-cols-2 gap-2 text-xs p-2.5 rounded bg-slate-50 dark:bg-[#14161F] border border-black/10 dark:border-white/10 font-mono">
+                                <div className="col-span-2 pb-1.5 border-b border-black/5 dark:border-white/5">
+                                  <span className="text-[9px] text-slate-400 font-sans font-bold block">NAMA - CID - USIA:</span>
+                                  <span className="text-slate-900 dark:text-slate-100 block text-[11px] font-bold select-all break-words">
+                                    {formatMemberNameCidAge(member)}
+                                  </span>
+                                </div>
                                 <div>
                                   <span className="text-[9px] text-slate-400 font-sans font-bold block">NO KTP / IC:</span>
                                   <strong className="text-[#DC2626] dark:text-[#FACC15] truncate block text-[11px]">{member.icNumber || "-"}</strong>
@@ -8084,7 +8131,9 @@ export default function AdminModal({
                                 </div>
                                 <div className="col-span-2 pt-1.5 border-t border-black/5 dark:border-white/5">
                                   <span className="text-[9px] text-slate-400 font-sans font-bold block">DATE OF BIRTH (DOB):</span>
-                                  <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px] font-bold">{member.dob || "-"}</span>
+                                  <span className="text-slate-800 dark:text-slate-200 truncate block text-[11px] font-bold" title={formatMemberDobWithAge(member.dob)}>
+                                    {formatMemberDobWithAge(member.dob)}
+                                  </span>
                                 </div>
                                 <div className="pt-1.5 border-t border-black/5 dark:border-white/5">
                                   <span className="text-[9px] text-slate-400 font-sans font-bold block">DISCORD:</span>
