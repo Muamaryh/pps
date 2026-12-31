@@ -788,10 +788,10 @@ export default function AdminModal({
   const birthdayPopupCheckedRef = useRef(false);
 
   const todayBirthdayMembers = React.useMemo(() => {
-    const approved = (membersList || []).filter(
-      (m) => !m.status || m.status === "APPROVED"
+    const eligible = (membersList || []).filter(
+      (m) => m.status !== "REJECTED"
     );
-    return getBirthdayBuckets(approved, 0).today;
+    return getBirthdayBuckets(eligible, 0).today;
   }, [membersList]);
 
   useEffect(() => {
@@ -4279,6 +4279,7 @@ export default function AdminModal({
     (m) => m.status !== "PENDING_VERIFIKASI" && m.status !== "REJECTED"
   );
   const pendingMembersList = membersList.filter((m) => m.status === "PENDING_VERIFIKASI");
+  const birthdayMembersList = membersList.filter((m) => m.status !== "REJECTED");
 
   // Subscription-based stats aggregation (hanya anggota resmi yang sudah disetujui)
   const kasSubs = approvedMembersList.map((m) => ({
@@ -5388,6 +5389,7 @@ export default function AdminModal({
                       pendingMembersCount={pendingMembersCount}
                       submissions={submissions}
                       approvedMembersList={approvedMembersList}
+                      birthdayMembersList={birthdayMembersList}
                       totalKasActiveCount={totalKasActiveCount}
                       totalKasExpiringCount={totalKasExpiringCount}
                       totalVoucherActiveCount={totalVoucherActiveCount}
@@ -8113,9 +8115,20 @@ export default function AdminModal({
                                     <h5 className="font-heading font-black text-sm text-slate-950 dark:text-slate-100 truncate" title={member.fullName}>
                                       {member.fullName || "Nama Tidak Tertera"}
                                     </h5>
-                                    <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border border-amber-500 shrink-0">
-                                      MENUNGGU VERIFIKASI
-                                    </span>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {getMemberBirthdayStatus(member.dob)?.isToday && (
+                                        <span
+                                          className="inline-flex items-center gap-1 text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-[#FACC15] text-slate-950 border border-amber-500/80"
+                                          title="Calon anggota ini berulang tahun hari ini!"
+                                        >
+                                          <Cake size={10} className="text-[#DC2626]" />
+                                          <span>ULTAH</span>
+                                        </span>
+                                      )}
+                                      <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border border-amber-500">
+                                        MENUNGGU VERIFIKASI
+                                      </span>
+                                    </div>
                                   </div>
                                   <span className="text-[10px] font-mono text-slate-500 block truncate">
                                     Dikirim: {member.regDate || (member.createdAt ? new Date(member.createdAt).toLocaleDateString("id-ID") : "-")}
@@ -12903,7 +12916,7 @@ export default function AdminModal({
 
             <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Ada {todayBirthdayMembers.length} anggota resmi LSM PPS yang berulang tahun hari ini. Salin ucapan di bawah untuk langsung dibagikan ke Discord.
+                Ada {todayBirthdayMembers.length} anggota LSM PPS yang berulang tahun hari ini. Salin ucapan di bawah untuk langsung dibagikan ke Discord.
               </p>
 
               <div className="space-y-2.5">
@@ -12927,8 +12940,15 @@ export default function AdminModal({
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="font-heading font-black text-sm text-slate-950 dark:text-white truncate">
-                          {member.fullName}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-heading font-black text-sm text-slate-950 dark:text-white truncate">
+                            {member.fullName}
+                          </span>
+                          {member.status === "PENDING_VERIFIKASI" && (
+                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-500/70 shrink-0">
+                              Pending
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
                           {info.birthdayDateLabel}

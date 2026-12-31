@@ -22,6 +22,7 @@ export default function AdminOverviewTab({
   pendingMembersCount,
   submissions,
   approvedMembersList,
+  birthdayMembersList,
   totalKasActiveCount,
   totalKasExpiringCount,
   totalVoucherActiveCount,
@@ -60,7 +61,7 @@ export default function AdminOverviewTab({
   const inProgressSubCount = submissions.filter((s) => s.status === "in_progress").length;
   const openSubCount = newSubCount + inProgressSubCount;
 
-  const birthdayBuckets = getBirthdayBuckets(approvedMembersList, 7);
+  const birthdayBuckets = getBirthdayBuckets(birthdayMembersList || approvedMembersList, 7);
   const canViewBirthdays = isMaster || canViewMembersDb || canVerifyMembers;
 
   function handleCopyBirthdayGreeting(member, info) {
@@ -530,8 +531,15 @@ export default function AdminOverviewTab({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <div className="font-heading font-black text-xs text-slate-950 dark:text-white truncate">
-                              {member.fullName}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-heading font-black text-xs text-slate-950 dark:text-white truncate">
+                                {member.fullName}
+                              </span>
+                              {member.status === "PENDING_VERIFIKASI" && (
+                                <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-200/80 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-500/60 shrink-0">
+                                  Pending
+                                </span>
+                              )}
                             </div>
                             <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 truncate">
                               {info.birthdayDateLabel}
@@ -574,6 +582,11 @@ export default function AdminOverviewTab({
                           <span className="font-heading font-bold text-slate-900 dark:text-slate-100 truncate">
                             {member.fullName}
                           </span>
+                          {member.status === "PENDING_VERIFIKASI" && (
+                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-400/70 shrink-0">
+                              Pending
+                            </span>
+                          )}
                           {member.discordTag && (
                             <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-300 truncate hidden sm:inline">
                               ({member.discordTag})

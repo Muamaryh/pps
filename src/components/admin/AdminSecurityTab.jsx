@@ -1111,7 +1111,7 @@ export default function AdminSecurityTab({
                   </button>
                 </div>
                 <p className="text-[10px] text-slate-500 leading-relaxed">
-                  Setiap hari tepat pukul <strong>00:00 WIB</strong>, sistem otomatis memeriksa DOB anggota resmi dan mengirim ucapan selamat ulang tahun ke channel ini (jika kosong, ikut URL Webhook Utama).
+                  Setiap hari tepat pukul <strong>00:00 WIB</strong>, sistem otomatis memeriksa DOB anggota resmi maupun yang menunggu verifikasi dan mengirim ucapan selamat ulang tahun ke channel ini (jika kosong, ikut URL Webhook Utama).
                 </p>
               </div>
 

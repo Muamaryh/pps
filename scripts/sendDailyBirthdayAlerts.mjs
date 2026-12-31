@@ -296,12 +296,12 @@ export async function runDailyBirthdayAlerts(options = {}) {
   }
 
   const members = await fetchAllMembers();
-  const approvedMembers = members.filter(
-    (m) => !m.status || m.status === "APPROVED"
+  const eligibleMembers = members.filter(
+    (m) => m.status !== "REJECTED"
   );
 
   const matches = [];
-  for (const member of approvedMembers) {
+  for (const member of eligibleMembers) {
     if (!member.dob) continue;
     const parsed = parseMemberDob(member.dob);
     if (!parsed) continue;
@@ -316,7 +316,7 @@ export async function runDailyBirthdayAlerts(options = {}) {
 
   matches.sort((a, b) => a.member.fullName.localeCompare(b.member.fullName));
   console.log(
-    `[Birthday Bot] Total anggota resmi: ${approvedMembers.length} | Ulang tahun hari ini (${todayInfo.dateKey}): ${matches.length}`
+    `[Birthday Bot] Total anggota (resmi & menunggu verifikasi): ${eligibleMembers.length} | Ulang tahun hari ini (${todayInfo.dateKey}): ${matches.length}`
   );
 
   if (matches.length === 0) {
